@@ -36,3 +36,12 @@ O3DS physical device availability unconfirmed. N3DS hardware test pending.
   passes; integration and malicious metadata/update rollback tests pending.
 - No stable release yet. Full UI, caching, Old 3DS verification and soak
   tests remain outstanding.
+
+## CIA-only interactive reader checkpoint
+- User requested CIA-only delivery. Default make target is build/manga3ds.cia.
+- Reader CIA title 000400000ff4a400 compiled, installed and launched on N3DS via FBI's title menu.
+- Physical N3DS: startup, built-in source opening, catalogue, chapter list, and START clean exit PASS.
+- Page list retrieval FAIL: QuickJS InternalError: out of memory before the native HTTP handoff. Measured JS allocation at completion ~2.63 MB of 24 MiB limit; cause not yet established.
+- ARMv6K Linux/QEMU JS tests PASS for normalization, Headers, URL, relative URL and HTML selectors. This does not substitute for 3DS newlib tests.
+- Interactive UI, extension registry and reader controls implemented; physical registry and image navigation tests pending.
+- Diagnostic stack trace and individual JS probes added; new CIA built, verification pending.

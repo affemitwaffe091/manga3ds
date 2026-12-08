@@ -1,0 +1,27 @@
+#include "quickjs.h"
+#include "embedded.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <stddef.h>
+static void show(JSContext *c,JSValue v){
+ const char *s=JS_ToCString(c,v);if(s){puts(s);JS_FreeCString(c,s);}
+ JSValue stack=JS_GetPropertyStr(c,v,"stack");if(!JS_IsUndefined(stack)&&!JS_IsException(stack)){s=JS_ToCString(c,stack);if(s){puts(s);JS_FreeCString(c,s);}}JS_FreeValue(c,stack);
+}
+static int ev(JSContext *c,const char *src,size_t len,const char *name){
+ printf("TEST %s: ",name);fflush(stdout);JSValue v=JS_Eval(c,src,len,name,JS_EVAL_TYPE_GLOBAL);
+ if(JS_IsException(v)){JSValue e=JS_GetException(c);show(c,e);JS_FreeValue(c,e);return 1;}
+ show(c,v);JS_FreeValue(c,v);return 0;
+}
+#define E(src) rc|=ev(c,src,strlen(src),src)
+int main(void){
+ int rc=0;JSRuntime *r=JS_NewRuntime();JS_SetMemoryLimit(r,24*1024*1024);JS_SetMaxStackSize(r,192*1024);JSContext *c=JS_NewContext(r);
+ rc|=ev(c,polyfills,polyfills_len,"polyfills");rc|=ev(c,dependencies,dependencies_len,"deps");
+ E("'darklegacycomics.com'.normalize('NFC')");
+ E("Object.fromEntries(new Headers({'Test':'hello'})).test");
+ E("new URL('https://www.darklegacycomics.com/specials/3').href");
+ E("new URL('../comics/1.jpg','https://www.darklegacycomics.com/specials/3').href");
+ E("mangaLoad('<div class=archive><img src=hello></div>')('.archive img').attr('src')");
+ JS_FreeContext(c);JS_FreeRuntime(r);return rc;
+}

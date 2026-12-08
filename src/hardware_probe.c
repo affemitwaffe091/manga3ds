@@ -17,6 +17,7 @@ int main(void){
  logfile=fopen("sdmc:/3ds/manga3ds/hardware-probe.log","w");
  bool newer=false;APT_CheckNew3DS(&newer);
  record(newer?"Manga3DS hardware probe: N3DS":"Manga3DS hardware probe: O3DS");
+ FILE *t=fopen("sdmc:/3ds/manga3ds/runtime-trace.log","w");if(t)fclose(t);
  int rc=1;bool rom=false,soc=false,net=false;void *sock=NULL;Runtime *r=NULL;char *json=NULL,err[256]="";unsigned char *image=NULL;size_t n=0;MangaImage decoded={0};
  rom=R_SUCCEEDED(romfsInit());sock=memalign(0x1000,0x100000);soc=sock&&R_SUCCEEDED(socInit(sock,0x100000));net=rom&&soc&&!net_init("romfs:/ca-bundle");
  if(!net){record("FAIL: network init");goto done;}

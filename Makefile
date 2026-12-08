@@ -5,7 +5,7 @@ QJS_SRC := $(addprefix $(QJS)/,quickjs.c libregexp.c libunicode.c dtoa.c)
 COMMON := -O2 -DNDEBUG -D_GNU_SOURCE -I$(QJS) -Ibuild
 ARM := $(DEVKITPRO)/devkitARM/bin/arm-none-eabi-gcc
 .PHONY: all test check-engine
-all: build/manga3ds.3dsx
+all: reader
 test: build/probe-host
 	build/probe-host
 check-engine:
@@ -17,11 +17,6 @@ build/embedded.h: scripts/embed.py src/host.js src/polyfills.js build/deps.js fi
 	python3 scripts/embed.py
 build/probe-host: src/probe.c $(QJS_SRC) build/embedded.h | check-engine
 	$(CC) $(COMMON) -o $@ $(filter %.c,$^) -lm -pthread
-build/manga3ds.elf: src/probe.c $(QJS_SRC) build/embedded.h | check-engine
-	$(ARM) $(COMMON) -D__3DS__ -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -ffunction-sections -fdata-sections -I$(DEVKITPRO)/libctru/include -specs=3dsx.specs -Wl,--gc-sections -o $@ $(filter %.c,$^) -L$(DEVKITPRO)/libctru/lib -lctru -lm
-build/manga3ds.3dsx: build/manga3ds.elf
-	$(DEVKITPRO)/tools/bin/3dsxtool $< $@
-
 build/net-test: tests/net-test.c src/net.c src/net.h
 	mkdir -p build
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -o $@ $(filter %.c,$^) -lcurl
@@ -46,15 +41,12 @@ ARMFLAGS := $(COMMON) -D__3DS__ -march=armv6k -mtune=mpcore -mfloat-abi=hard -mt
 HW_SRC := src/hardware_probe.c src/runtime.c src/net.c src/image.c src/viewport.c $(QJS_SRC)
 HW_LIBS := -L$(WEBP)/lib -lwebpdecoder -L$(DEVKITPRO)/portlibs/3ds/lib -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -ljpeg -lpng -lz -L$(DEVKITPRO)/libctru/lib -lctru -lm
 .PHONY: hardware-probe
-hardware-probe: build/manga3ds-hw.3dsx
+hardware-probe: hardware-cia
 build/reader-romfs/ca-bundle: $(CABUNDLE)
 	mkdir -p build/reader-romfs
 	cp $< $@
 build/manga3ds-hw.elf: $(HW_SRC) build/embedded.h $(wildcard src/*.h) | check-engine
 	$(ARM) $(ARMFLAGS) -o $@ $(HW_SRC) $(HW_LIBS)
-build/manga3ds-hw.3dsx: build/manga3ds-hw.elf build/reader-romfs/ca-bundle build/manga3ds-hw.smdh
-	$(DEVKITPRO)/tools/bin/3dsxtool $< $@ --smdh=build/manga3ds-hw.smdh --romfs=build/reader-romfs
-
 MAKEROM ?= /root/3ds-rc/tools/Project_CTR/makerom/bin/makerom
 BANNERTOOL ?= /root/3ds-rc/player/fourthtube/resource/tools/bannertool
 build/manga3ds-hw.smdh: 3ds/icon.png
@@ -67,3 +59,15 @@ build/manga3ds-hw.cia: build/manga3ds-hw.elf build/manga3ds-hw.smdh build/manga3
 	cd build && $(MAKEROM) -f cia -elf manga3ds-hw.elf -rsf ../3ds/manga3ds-hw.rsf -icon manga3ds-hw.smdh -banner manga3ds-hw.bnr -o manga3ds-hw.cia
 .PHONY: hardware-cia
 hardware-cia: build/manga3ds-hw.cia
+
+READER_SRC := src/app.c src/runtime.c src/net.c src/registry.c src/image.c src/viewport.c $(QJS_SRC)
+READER_LIBS := -ljansson
+.PHONY: reader
+reader: build/manga3ds.cia
+build/manga3ds-reader.elf: $(READER_SRC) build/embedded.h $(wildcard src/*.h) | check-engine
+	$(ARM) $(ARMFLAGS) -o $@ $(READER_SRC) -L$(DEVKITPRO)/portlibs/3ds/lib $(READER_LIBS) $(HW_LIBS)
+build/manga3ds.smdh: 3ds/icon.png
+	mkdir -p build
+	$(DEVKITPRO)/tools/bin/smdhtool --create "Manga3DS" "Native manga and webcomic reader" "Manga3DS" $< $@
+build/manga3ds.cia: build/manga3ds-reader.elf build/manga3ds.smdh build/manga3ds-hw.bnr build/reader-romfs/ca-bundle 3ds/manga3ds-hw.rsf
+	cd build && $(MAKEROM) -f cia -elf manga3ds-reader.elf -rsf ../3ds/manga3ds-hw.rsf -icon manga3ds.smdh -banner manga3ds-hw.bnr -o manga3ds.cia

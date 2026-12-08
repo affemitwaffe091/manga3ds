@@ -4,7 +4,7 @@
  globalThis.clearTimeout=id=>timers.delete(id);
  globalThis.__stepTimers=()=>{let id=0,first;for(const [k,v] of timers)if(!first||v.due<first.due){id=k;first=v;}if(!first)return -1;let wait=first.due-__now();if(wait>0)return wait;timers.delete(id);first.fn(...first.args);return 0;};
  const host={load:mangaLoad,userAgent:"Manga3DS/0.0.2",prefs:{get:k=>prefs.get(k),set:(k,v)=>prefs.set(k,v)},async fetch(url,init){
- const b=init.body===undefined?undefined:typeof init.body==="string"?new TextEncoder().encode(init.body):init.body;
+ if(typeof __trace==="function")__trace("host.fetch entered");const b=init.body===undefined?undefined:typeof init.body==="string"?new TextEncoder().encode(init.body):init.body;
  return __nativeFetch(String(url),String(init.method||"GET"),init.headers||{},b);
  }};
  function at(a,i){if(!Number.isInteger(i)||i<0||i>=a.length)throw Error("selection out of range");return a[i];}

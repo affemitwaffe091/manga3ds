@@ -11,14 +11,31 @@
 #include <time.h>
 #endif
 struct Runtime{JSRuntime *rt;JSContext *ctx;atomic_bool cancel;atomic_bool *external_cancel;NetBudget net;uint64_t deadline;};
-static void *jc(void *o,size_t n,size_t s){(void)o;return calloc(n,s);}
-static void *jm(void *o,size_t n){(void)o;return malloc(n);}
-static void jf(void *o,void *p){(void)o;free(p);}
-static void *jr(void *o,void *p,size_t n){(void)o;return realloc(p,n);}
-static size_t ju(const void *p){return p?malloc_usable_size((void*)p):0;}
+typedef union { size_t size; max_align_t align; } AllocHeader;
+static void *jm(void *o,size_t n){(void)o;if(n>SIZE_MAX-sizeof(AllocHeader))return NULL;AllocHeader *h=malloc(sizeof(*h)+n);if(!h)return NULL;h->size=n;return h+1;}
+static void *jc(void *o,size_t n,size_t s){if(s&&n>SIZE_MAX/s)return NULL;void *p=jm(o,n*s);if(p)memset(p,0,n*s);return p;}
+static void jf(void *o,void *p){(void)o;if(p)free((AllocHeader*)p-1);}
+static void *jr(void *o,void *p,size_t n){if(!p)return jm(o,n);if(!n){jf(o,p);return NULL;}if(n>SIZE_MAX-sizeof(AllocHeader))return NULL;AllocHeader *h=realloc((AllocHeader*)p-1,sizeof(*h)+n);if(!h)return NULL;h->size=n;return h+1;}
+static size_t ju(const void *p){return p?((const AllocHeader*)p-1)->size:0;}
 static const JSMallocFunctions allocs={jc,jm,jf,jr,ju};
+static void trace(Runtime *r,const char *label,size_t n){
+#ifdef __3DS__
+ JSMemoryUsage m;JS_ComputeMemoryUsage(r->rt,&m);struct mallinfo h=mallinfo();
+ FILE *f=fopen("sdmc:/3ds/manga3ds/runtime-trace.log","a");if(f){fprintf(f,"%s bytes=%zu js=%lld/%lld heap=%lu used=%d free=%d\n",label,n,(long long)m.malloc_size,(long long)m.malloc_limit,(unsigned long)envGetHeapSize(),h.uordblks,h.fordblks);fclose(f);}
+#else
+ (void)r;(void)label;(void)n;
+#endif
+}
 static int interrupted(JSContext *ctx,void *opaque){(void)ctx;Runtime *r=opaque;return atomic_load(&r->cancel)||(r->external_cancel&&atomic_load(r->external_cancel))||net_now()>=r->deadline;}
-static void errval(JSContext *c,JSValue v,char err[256]){const char *s=JS_ToCString(c,v);snprintf(err,256,"%s",s?s:"JavaScript error");if(s)JS_FreeCString(c,s);}
+static void errval(JSContext *c,JSValue v,char err[256]){
+ const char *s=JS_ToCString(c,v);snprintf(err,256,"%s",s?s:"JavaScript error");if(s)JS_FreeCString(c,s);
+#ifdef __3DS__
+ FILE *f=fopen("sdmc:/3ds/manga3ds/runtime-trace.log","a");if(f){
+  fprintf(f,"JS error: %s\n",err);
+  JSValue stack=JS_GetPropertyStr(c,v,"stack");if(!JS_IsUndefined(stack)&&!JS_IsException(stack)){s=JS_ToCString(c,stack);if(s){fprintf(f,"%s\n",s);JS_FreeCString(c,s);}}JS_FreeValue(c,stack);fclose(f);
+ }
+#endif
+}
 static int exception(JSContext *c,char err[256]){JSValue v=JS_GetException(c);errval(c,v,err);JS_FreeValue(c,v);return -1;}
 static int eval(JSContext *c,const char *s,size_t n,const char *name,char err[256]){JSValue v=JS_Eval(c,s,n,name,JS_EVAL_TYPE_GLOBAL);if(JS_IsException(v))return exception(c,err);JS_FreeValue(c,v);return 0;}
 static void delay(unsigned ms){
@@ -27,6 +44,9 @@ svcSleepThread((int64_t)ms*1000000);
 #else
 struct timespec t={ms/1000,(ms%1000)*1000000L};nanosleep(&t,NULL);
 #endif
+}
+static JSValue native_trace(JSContext *c,JSValueConst th,int argc,JSValueConst *argv){
+ (void)th;if(argc){const char *s=JS_ToCString(c,argv[0]);if(s){trace(JS_GetContextOpaque(c),s,0);JS_FreeCString(c,s);}}return JS_UNDEFINED;
 }
 static JSValue native_now(JSContext *c,JSValueConst th,int argc,JSValueConst *argv){(void)th;(void)argc;(void)argv;return JS_NewFloat64(c,(double)net_now());}
 static int byteview(JSContext *c,JSValueConst v,JSValue *ab,uint8_t **bytes,size_t *len){
@@ -52,7 +72,7 @@ static JSValue native_fetch(JSContext *c,JSValueConst th,int argc,JSValueConst *
   h[i].key=(char*)k;h[i].value=(char*)s;if(!k||!s)goto fail;
  }
  if(!JS_IsUndefined(argv[3])&&byteview(c,argv[3],&bodybuf,&body,&len))goto fail;
- if(net_request(&r->net,url,method,body,len,h,count,&response,err))goto fail;
+ trace(r,"fetch begin",len);if(net_request(&r->net,url,method,body,len,h,count,&response,err))goto fail;trace(r,"fetch response",response.len);
  result=JS_NewObject(c);if(JS_IsException(result))goto done;
  JSValue headers=JS_NewObjectProto(c,JS_NULL),cookies=JS_NewArray(c);unsigned ci=0;
  if(JS_IsException(headers)||JS_IsException(cookies)){JS_FreeValue(c,headers);JS_FreeValue(c,cookies);JS_FreeValue(c,result);result=JS_EXCEPTION;goto done;}
@@ -62,7 +82,7 @@ static JSValue native_fetch(JSContext *c,JSValueConst th,int argc,JSValueConst *
  }
  JS_SetPropertyStr(c,result,"status",JS_NewInt32(c,response.status));JS_SetPropertyStr(c,result,"url",JS_NewString(c,response.url));
  JS_SetPropertyStr(c,result,"headers",headers);JS_SetPropertyStr(c,result,"setCookies",cookies);
- JSValue bytes=JS_NewUint8ArrayCopy(c,response.data,response.len);if(JS_IsException(bytes)){JS_FreeValue(c,result);result=JS_EXCEPTION;goto done;}
+ JSValue bytes=JS_NewUint8ArrayCopy(c,response.data,response.len);trace(r,"fetch JS bytes",response.len);if(JS_IsException(bytes)){JS_FreeValue(c,result);result=JS_EXCEPTION;goto done;}
  JS_SetPropertyStr(c,result,"body",bytes);goto done;
 fail:result=JS_ThrowInternalError(c,"%s",err);
 done:
@@ -70,7 +90,7 @@ done:
  for(unsigned i=0;i<32;i++){if(h[i].key)JS_FreeCString(c,h[i].key);if(h[i].value)JS_FreeCString(c,h[i].value);}
  if(url)JS_FreeCString(c,url);if(method)JS_FreeCString(c,method);JS_FreeValue(c,bodybuf);net_free(&response);return result;
 }
-static void begin(Runtime *r){atomic_store(&r->cancel,false);r->deadline=net_now()+45000;r->net=(NetBudget){r->external_cancel?r->external_cancel:&r->cancel,r->deadline,0,0};}
+static void begin(Runtime *r){JS_RunGC(r->rt);trace(r,"begin",0);atomic_store(&r->cancel,false);r->deadline=net_now()+45000;r->net=(NetBudget){r->external_cancel?r->external_cancel:&r->cancel,r->deadline,0,0};}
 static JSValue call(Runtime *r,const char *name,int argc,JSValue *args,char err[256]){
  JSContext *c=r->ctx;JSValue global=JS_GetGlobalObject(c),fn=JS_GetPropertyStr(c,global,name);JSValue p=JS_Call(c,fn,global,argc,args);JS_FreeValue(c,fn);JS_FreeValue(c,global);
  for(int i=0;i<argc;i++)JS_FreeValue(c,args[i]);
@@ -93,8 +113,12 @@ Runtime *runtime_open(bool newer,const char *bundle,size_t n,const char *meta,ch
  JS_SetMemoryLimit(r->rt,(newer?24:12)*1024*1024);JS_SetMaxStackSize(r->rt,192*1024);JS_SetInterruptHandler(r->rt,interrupted,r);
  r->ctx=JS_NewContext(r->rt);if(!r->ctx)goto oom;
  JSContext *c=r->ctx;JS_SetContextOpaque(c,r);begin(r);
- JSValue g=JS_GetGlobalObject(c);JS_SetPropertyStr(c,g,"__nativeFetch",JS_NewCFunction(c,native_fetch,"__nativeFetch",4));JS_SetPropertyStr(c,g,"__now",JS_NewCFunction(c,native_now,"__now",0));JS_SetPropertyStr(c,g,"__decode",JS_NewCFunction(c,native_decode,"__decode",1));JS_SetPropertyStr(c,g,"__encode",JS_NewCFunction(c,native_encode,"__encode",1));JS_FreeValue(c,g);
+ JSValue g=JS_GetGlobalObject(c);JS_SetPropertyStr(c,g,"__nativeFetch",JS_NewCFunction(c,native_fetch,"__nativeFetch",4));JS_SetPropertyStr(c,g,"__trace",JS_NewCFunction(c,native_trace,"__trace",1));JS_SetPropertyStr(c,g,"__now",JS_NewCFunction(c,native_now,"__now",0));JS_SetPropertyStr(c,g,"__decode",JS_NewCFunction(c,native_decode,"__decode",1));JS_SetPropertyStr(c,g,"__encode",JS_NewCFunction(c,native_encode,"__encode",1));JS_FreeValue(c,g);
  if(eval(c,polyfills,polyfills_len,"polyfills.js",err)||eval(c,dependencies,dependencies_len,"deps.js",err)||eval(c,hostjs,hostjs_len,"host.js",err)||eval(c,bundle,n,"extension.js",err))goto fail;
+#ifdef __3DS__
+ const char *probes="for(const [n,f] of [['normalize',()=> 'darklegacycomics.com'.normalize('NFC')],['headers',()=>Object.fromEntries(new Headers({Test:'hello'}))],['URL',()=>new URL('https://www.darklegacycomics.com/specials/3').href],['relative URL',()=>new URL('../comics/1.jpg','https://www.darklegacycomics.com/specials/3').href],['HTML',()=>mangaLoad('<div><img src=hello></div>')('img').attr('src')]]){try{f();__trace('probe '+n+' OK')}catch(e){__trace('probe '+n+' FAIL '+String(e));__trace(String(e.stack))}}";
+ if(eval(c,probes,strlen(probes),"probes",err))goto fail;
+#endif
  JSValue arg=JS_ParseJSON(c,meta,strlen(meta),"meta.json");if(JS_IsException(arg)){exception(c,err);goto fail;}
  JSValue result=call(r,"__openSource",1,&arg,err);if(JS_IsException(result))goto fail;JS_FreeValue(c,result);return r;
 oom:snprintf(err,256,"runtime allocation");
@@ -104,7 +128,7 @@ void runtime_set_cancel_flag(Runtime *r,atomic_bool *flag){if(r)r->external_canc
 void runtime_cancel(Runtime *r){if(r)atomic_store(&r->cancel,true);}
 void runtime_close(Runtime *r){if(!r)return;if(r->ctx)JS_FreeContext(r->ctx);if(r->rt)JS_FreeRuntime(r->rt);free(r);}
 static int json_result(Runtime *r,const char *name,int argc,JSValue *args,char **out,char err[256]){
- *out=NULL;begin(r);JSValue v=call(r,name,argc,args,err);if(JS_IsException(v))return -1;
+ *out=NULL;begin(r);JSValue v=call(r,name,argc,args,err);trace(r,name,0);if(JS_IsException(v))return -1;
  const char *s=JS_ToCString(r->ctx,v);if(s){*out=strdup(s);JS_FreeCString(r->ctx,s);}JS_FreeValue(r->ctx,v);if(!*out){snprintf(err,256,"result allocation");return -1;}return 0;
 }
 int runtime_catalog(Runtime *r,const char *mode,unsigned page,const char *query,char **out,char err[256]){JSContext *c=r->ctx;JSValue args[]={JS_NewString(c,mode),JS_NewUint32(c,page),JS_NewString(c,query?query:"")};return json_result(r,"__catalog",3,args,out,err);}
