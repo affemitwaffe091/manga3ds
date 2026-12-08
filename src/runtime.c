@@ -138,3 +138,23 @@ int runtime_image(Runtime *r,unsigned index,unsigned char **bytes,size_t *len,ch
 }
 const char *runtime_fixture_bundle(size_t *len){*len=extension_len;return extension;}
 const char *runtime_fixture_meta(void){return rawmeta;}
+
+/* AOT preparation context deliberately has no native fetch, filesystem, timers,
+ * URL helper or extension host. It shares the 3DS-safe allocator. */
+int runtime_eval_pure(const char *source,size_t len,atomic_bool *cancel,char **json,char err[256]){
+ *json=NULL;if(!source||!len||len>1024*1024){snprintf(err,256,"AOT JS size limit");return -1;}
+ Runtime r={0};atomic_init(&r.cancel,false);r.external_cancel=cancel;
+ r.rt=JS_NewRuntime2(&allocs,NULL);if(!r.rt){snprintf(err,256,"AOT JS runtime allocation");return -1;}
+ JS_SetMemoryLimit(r.rt,2*1024*1024);JS_SetMaxStackSize(r.rt,128*1024);
+ r.deadline=net_now()+5000;JS_SetInterruptHandler(r.rt,interrupted,&r);
+ r.ctx=JS_NewContext(r.rt);int rc=-1;
+ if(!r.ctx){snprintf(err,256,"AOT JS context allocation");goto done;}
+ JSValue v=JS_Eval(r.ctx,source,len,"aot.js",JS_EVAL_TYPE_GLOBAL);
+ if(JS_IsException(v)){exception(r.ctx,err);goto done;}
+ if(!JS_IsString(v)){snprintf(err,256,"AOT result must be JSON string");JS_FreeValue(r.ctx,v);goto done;}
+ size_t n;const char *s=JS_ToCStringLen(r.ctx,&n,v);
+ if(s&&n<=8192){*json=malloc(n+1);if(*json){memcpy(*json,s,n);(*json)[n]=0;rc=0;}}
+ if(s)JS_FreeCString(r.ctx,s);JS_FreeValue(r.ctx,v);
+ if(rc)snprintf(err,256,"AOT result size or allocation");
+done:if(r.ctx)JS_FreeContext(r.ctx);JS_FreeRuntime(r.rt);return rc;
+}

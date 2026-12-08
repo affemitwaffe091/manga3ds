@@ -1,0 +1,88 @@
+# Keiyoushi APK AOT backend (experimental)
+
+Goal: convert downloaded, unmodified Keiyoushi APKs on the console into
+JavaScript for QuickJS-ng. Keep the existing native Manga3DS CIA, native
+HTTPS, image decoders and reader UI. No Kotlin compiler, Android VM,
+external conversion server or manual per-extension port is required for
+the intended architecture.
+
+## Implemented in milestone 1
+
+* Native bounded gzip/protobuf decoder for the current upstream
+  `index.pb`. The legacy JSON index is now a migration placeholder.
+  The current snapshot (2026-12-08) contains 1,726 APK entries, 627 marked
+  SAFE. The experimental browser deliberately excludes mixed, NSFW,
+  unspecified and malformed entries. URLs are restricted to official
+  Keiyoushi GitHub release APK paths.
+* APK ZIP/CRC extraction and binary Android manifest handling (adapted
+  from our AnimeTail3DS network-development parser; GPL-3.0 notice
+  retained in `src/kei_apk.*` and `docs/GPL-3.0.txt`). Rejects
+  multidex, unsupported compression, malformed metadata, mismatched
+  package/version. Does not verify APK signing certificates yet.
+* Native C method-level DEX-to-JavaScript AOT compiler. Generates actual
+  control-flow code from original DEX instructions; it does not embed an
+  interpreter or a hand-written provider. Supported subset: move,
+  integer constants/arithmetic/comparison/branches, return,
+  const-string and MUTF-8 escaping. Limits: 4 MiB DEX, 4,096 code units,
+  256 registers, 256 KiB output per method, 100,000 generated steps.
+  Only selected concrete methods are compiled. Unsupported opcodes,
+  exception handlers, unsupported signatures and invalid branch targets
+  fail closed. No general DEX verifier or full Java type semantics.
+* UI integration: select Keiyoushi APKs, search/filter, select an APK;
+  download the original release, compile the manifest entry class's four
+  simple getters (name, language, base URL, supportsLatest), execute
+  them in a dedicated 2 MiB QuickJS context with no native capabilities.
+  Check result identity against registry metadata. Save an atomic
+  metadata-only probe record under `sdmc:/3ds/manga3ds/kei-aot/` with
+  ABI, APK SHA-256, version, source and generated code. The hash identifies
+  the APK, not its authenticity. The record is NOT an installed reader
+  extension and is not reused as a trusted runtime bundle.
+* Existing Tsuyoushi support remains as a legacy fallback; its installed
+  sources and reader are not changed.
+
+## Verification
+
+Run `D8_JAR=/path/to/r8.jar scripts/test-keiyoushi.sh` on a Linux host
+with cc, JDK, Node, zlib, libcurl and Jansson development files. The
+script downloads the official index if absent and a SHA-256-pinned
+Pepper&Carrot APK (v1.6.1, 106001). It checks real APK metadata getters
+against expected output, synthetic D8-compiled integer branches,
+overflow, string escaping, rejected constructors and truncated DEX.
+The current real APK has 71,424 DEX bytes and a generated entry class
+`Lkeiyoushi/source/Generated;`. Keiyoushi's current ABI includes
+`KeiSource` and suspend methods: this is not the old Tachiyomi API.
+
+## Required before real APK reader support
+
+1. Add class hierarchy and member resolution, field/object construction,
+   invoke dispatch, arrays, wide/float values, exception handling and
+   dataflow verification. Compile reachable dependencies ahead of time,
+   with source IDs and explicit method descriptors (obfuscated names
+   are normal).
+2. Implement restricted Java/Kotlin, coroutine, Keiyoushi/Mihon model,
+   HTTP, Jsoup and preference adapters. Bridge to existing native HTTP
+   and HTML engine; no arbitrary Android APIs or filesystem access.
+3. Compare catalogue/search, chapters, page URLs and decoded image
+   output for an original, authorized comic extension against upstream.
+4. Implement package signature verification against a pinned publisher
+   certificate, cache integrity, update/rollback, isolated sources,
+   cancellation, unsupported-extension reporting and resource tests.
+5. Test actual Old 3DS RAM/CPU budget separately. No release or general
+   extension compatibility claim until end-to-end testing succeeds.
+
+Distribution note: the new branch incorporates GPL-3.0-only code from
+the user's earlier project; preserve its notices and resolve overall
+project licensing before public binary distribution.
+
+## Physical N3DS test (2026-12-08)
+
+CIA build and direct remote AM installation succeeded. Launched from HOME
+Menu using button input. Retrieved 627 entries from the live official
+protobuf registry on the console. Selected Pepper&Carrot 1.6.1 and
+downloaded, extracted, compiled and executed its original four metadata
+getters entirely on the N3DS. UI displayed the expected name, URL,
+language and latest-support flag. The SD cache record is 2,200 bytes,
+with the expected APK SHA-256
+`6c56a1d8d0ce201f5faa261de59ce35dacba5503be31a9bbdf8decc8a46ce21c`.
+This proves the bounded preparation path on actual hardware, not
+catalogue/chapter/image compatibility for converted APKs.

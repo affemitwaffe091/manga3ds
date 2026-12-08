@@ -1,0 +1,9 @@
+#ifndef MANGA_KEI_PREPARE_H
+#define MANGA_KEI_PREPARE_H
+#include "kei_index.h"
+#define KEI_CACHE "sdmc:/3ds/manga3ds/kei-aot"
+/* Experimental preparation: metadata getter AOT only. Never marks an APK
+ * as a usable source. No network or filesystem capabilities in converted JS. */
+json_t *kei_prepare_bytes(json_t *meta,const void *apk,size_t len,atomic_bool *cancel,char err[256]);
+json_t *kei_prepare(json_t *meta,const char *dir,atomic_bool *cancel,char err[256]);
+#endif

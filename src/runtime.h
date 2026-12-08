@@ -12,4 +12,5 @@ void runtime_cancel(Runtime *r);
 void runtime_set_cancel_flag(Runtime *r,atomic_bool *flag);
 const char *runtime_fixture_bundle(size_t *len);
 const char *runtime_fixture_meta(void);
+int runtime_eval_pure(const char *source,size_t len,atomic_bool *cancel,char **json,char err[256]);
 #endif

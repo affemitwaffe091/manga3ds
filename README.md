@@ -52,3 +52,12 @@ ARMv6K cross-compile and 3DSX packaging: PASS.
 Actual Old/New 3DS execution has not yet been tested.
 The Intl shim currently supports English/UTC only; unsupported locales and
 time zones are rejected explicitly.
+
+## Keiyoushi APK conversion development branch
+
+The CIA reader now has an experimental native APK-to-JavaScript AOT
+preparation path. It reads the official current protobuf extension
+index, converts selected simple methods from original APKs on-device,
+and runs them in a restricted QuickJS context. It does not yet execute
+the full scraper API. The existing Tsuyoushi reader is retained as a
+legacy fallback. See [the implementation and remaining milestones](docs/KEIYOUSHI-AOT.md).
