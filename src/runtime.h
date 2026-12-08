@@ -1,0 +1,14 @@
+#ifndef MANGA_RUNTIME_H
+#define MANGA_RUNTIME_H
+#include "net.h"
+#include <stdbool.h>
+typedef struct Runtime Runtime;
+Runtime *runtime_open(bool newer,const char *bundle,size_t bundlelen,const char *meta,char err[256]);
+void runtime_close(Runtime *r);
+int runtime_catalog(Runtime *r,const char *mode,unsigned page,const char *query,char **json,char err[256]);
+int runtime_list(Runtime *r,bool pages,unsigned index,char **json,char err[256]);
+int runtime_image(Runtime *r,unsigned index,unsigned char **bytes,size_t *len,char err[256]);
+void runtime_cancel(Runtime *r);
+const char *runtime_fixture_bundle(size_t *len);
+const char *runtime_fixture_meta(void);
+#endif

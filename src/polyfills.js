@@ -23,3 +23,5 @@ globalThis.Intl={DateTimeFormat:class {
  }
  format(d){return this.formatToParts(d).map(p=>p.value).join(" ");}
 }};
+if(typeof __decode==="function")globalThis.TextDecoder=class {constructor(label="utf-8"){if(!/^utf-?8$/i.test(label))throw Error("unsupported encoding");}decode(b=new Uint8Array()){return __decode(b);}};
+if(typeof __encode==="function")globalThis.TextEncoder=class {encode(s=""){return __encode(String(s));}};

@@ -1,0 +1,133 @@
+#include "net.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <ctype.h>
+#include <stdbool.h>
+#include <time.h>
+#include <sys/socket.h>
+#include <arpa/inet.h>
+#ifdef __3DS__
+#include <3ds.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
+static mbedtls_x509_crt chain;
+static CURLcode sslctx(CURL *c,void *ctx,void *p){(void)c;(void)p;mbedtls_ssl_conf_ca_chain(ctx,&chain,NULL);return CURLE_OK;}
+#endif
+#define CAP (4u*1024*1024)
+#define TOTAL (20u*1024*1024)
+uint64_t net_now(void){
+#ifdef __3DS__
+return osGetTime();
+#else
+struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;
+#endif
+}
+int net_init(const char *ca){
+#ifdef __3DS__
+mbedtls_x509_crt_init(&chain);if(!ca||mbedtls_x509_crt_parse_file(&chain,ca)<0){mbedtls_x509_crt_free(&chain);return -1;}
+#else
+(void)ca;
+#endif
+if(curl_global_init(CURL_GLOBAL_DEFAULT)){
+#ifdef __3DS__
+mbedtls_x509_crt_free(&chain);
+#endif
+return -1;}return 0;
+}
+void net_exit(void){curl_global_cleanup();
+#ifdef __3DS__
+mbedtls_x509_crt_free(&chain);
+#endif
+}
+int net_public_ipv4(uint32_t a){
+ unsigned x=a>>24,y=(a>>16)&255,z=(a>>8)&255;
+ return !(x==0||x==10||x==127||x>=224||(x==100&&y>=64&&y<=127)||(x==169&&y==254)||(x==172&&y>=16&&y<=31)||(x==192&&(y==168||y==0||y==88))||(x==198&&(y==18||y==19||(y==51&&z==100)))||(x==203&&y==0&&z==113));
+}
+static curl_socket_t open_public(void *p,curlsocktype why,struct curl_sockaddr *addr){
+ (void)p;if(why!=CURLSOCKTYPE_IPCXN||addr->family!=AF_INET||addr->addrlen<sizeof(struct sockaddr_in))return CURL_SOCKET_BAD;
+ const struct sockaddr_in *v=(const struct sockaddr_in*)&addr->addr;
+ return net_public_ipv4(ntohl(v->sin_addr.s_addr))?socket(addr->family,addr->socktype,addr->protocol):CURL_SOCKET_BAD;
+}
+int net_valid_url(const char *s){
+ if(!s||strlen(s)>4096)return 0;
+ for(const unsigned char *p=(const unsigned char*)s;*p;p++)if(*p<=32||*p==127||*p=='\\')return 0;
+ CURLU *u=curl_url();if(!u)return 0;char *scheme=NULL,*host=NULL,*port=NULL;
+ int ok=!curl_url_set(u,CURLUPART_URL,s,CURLU_DISALLOW_USER)&&!curl_url_get(u,CURLUPART_SCHEME,&scheme,0)&&!curl_url_get(u,CURLUPART_HOST,&host,0)&&!curl_url_get(u,CURLUPART_PORT,&port,CURLU_DEFAULT_PORT);
+ if(ok){struct in_addr ip;ok=!strcmp(scheme,"https")&&!strcmp(port,"443")&&*host&&!strchr(host,':')&&strcasecmp(host,"localhost")&&(inet_pton(AF_INET,host,&ip)!=1||net_public_ipv4(ntohl(ip.s_addr)));}
+ curl_free(scheme);curl_free(host);curl_free(port);curl_url_cleanup(u);return ok;
+}
+int net_header_valid(const char *k,const char *v){
+ if(!k||!*k||!v||strlen(k)>128||strlen(v)>4096)return 0;
+ for(const unsigned char *p=(const unsigned char*)k;*p;p++)if(!isalnum(*p)&&!strchr("!#$%&'*+-.^_`|~",*p))return 0;
+ for(const unsigned char *p=(const unsigned char*)v;*p;p++)if(*p<32||*p==127)return 0;
+ const char *deny[]={"host","connection","content-length","transfer-encoding","te","upgrade","expect","trailer","keep-alive","proxy-authorization","proxy-connection"};
+ for(size_t i=0;i<sizeof(deny)/sizeof(*deny);i++)if(!strcasecmp(k,deny[i]))return 0;
+ return strncasecmp(k,"proxy-",6)!=0;
+}
+static void headers_free(Response *r){for(size_t i=0;i<r->count;i++){free(r->headers[i].key);free(r->headers[i].value);}r->count=0;}
+void net_free(Response *r){headers_free(r);free(r->data);free(r->url);memset(r,0,sizeof(*r));}
+static size_t receive(char *p,size_t a,size_t b,void *opaque){
+ Response *r=opaque;if(a&&b>SIZE_MAX/a)return 0;size_t n=a*b;if(n>CAP-r->len)return 0;
+ unsigned char *q=realloc(r->data,r->len+n+1);if(!q)return 0;r->data=q;memcpy(q+r->len,p,n);r->len+=n;q[r->len]=0;return n;
+}
+static size_t header(char *p,size_t a,size_t b,void *opaque){
+ Response *r=opaque;if(a&&b>SIZE_MAX/a)return 0;size_t n=a*b;
+ if(n>=5&&!memcmp(p,"HTTP/",5)){headers_free(r);return n;}
+ char *s=memchr(p,':',n);if(!s||s==p)return n;
+ if(r->count>=64||n>8192||s-p>128)return n;
+ char *v=s+1,*end=p+n;while(v<end&&(*v==' '||*v=='\t'))v++;while(end>v&&(end[-1]=='\r'||end[-1]=='\n'||end[-1]==' '||end[-1]=='\t'))end--;
+ if(end-v>4096)return n;char *key=strndup(p,s-p),*value=strndup(v,end-v);if(!key||!value){free(key);free(value);return 0;}
+ for(char *i=key;*i;i++)*i=tolower((unsigned char)*i);r->headers[r->count++]=(Header){key,value};return n;
+}
+static int stopped(NetBudget *b){return (b->cancel&&atomic_load(b->cancel))||net_now()>=b->deadline;}
+static int progress(void *p,curl_off_t a,curl_off_t b,curl_off_t c,curl_off_t d){(void)a;(void)b;(void)c;(void)d;return stopped(p);}
+static int same_origin(const char *a,const char *b){
+ CURLU *x=curl_url(),*y=curl_url();char *h=NULL,*i=NULL;int ok=x&&y&&!curl_url_set(x,CURLUPART_URL,a,0)&&!curl_url_set(y,CURLUPART_URL,b,0)&&!curl_url_get(x,CURLUPART_HOST,&h,0)&&!curl_url_get(y,CURLUPART_HOST,&i,0)&&!strcasecmp(h,i);curl_free(h);curl_free(i);curl_url_cleanup(x);curl_url_cleanup(y);return ok;
+}
+int net_request(NetBudget *b,const char *url,const char *method,const unsigned char *body,size_t bodylen,const Header *h,size_t count,Response *out,char err[160]){
+ memset(out,0,sizeof(*out));err[0]=0;
+ if(!net_valid_url(url)||count>32||bodylen>CAP||(!body&&bodylen)||!method||(strcmp(method,"GET")&&strcmp(method,"HEAD")&&strcmp(method,"POST"))){snprintf(err,160,"invalid request");return -1;}
+ for(size_t i=0;i<count;i++)if(!net_header_valid(h[i].key,h[i].value)){snprintf(err,160,"invalid header");return -1;}
+ char *current=strdup(url);if(!current)return -1;int rc=-1;bool send_headers=true;
+ for(unsigned hop=0;hop<=5;hop++){
+  if(stopped(b)||b->requests>=24||b->bytes>=TOTAL){snprintf(err,160,"request budget exceeded");break;}b->requests++;
+  CURL *c=curl_easy_init();struct curl_slist *list=NULL;if(!c){snprintf(err,160,"curl init failed");break;}
+  if(send_headers)for(size_t i=0;i<count;i++){
+   if(!strcasecmp(h[i].key,"accept-encoding"))continue;
+   char line[4230];snprintf(line,sizeof(line),"%s: %s",h[i].key,h[i].value);struct curl_slist *next=curl_slist_append(list,line);if(!next){snprintf(err,160,"header allocation");goto cleanup;}list=next;
+  }
+  curl_easy_setopt(c,CURLOPT_URL,current);curl_easy_setopt(c,CURLOPT_HTTPHEADER,list);
+  curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,0L);curl_easy_setopt(c,CURLOPT_PROTOCOLS_STR,"https");
+  curl_easy_setopt(c,CURLOPT_PROXY,"");curl_easy_setopt(c,CURLOPT_IPRESOLVE,CURL_IPRESOLVE_V4);
+  curl_easy_setopt(c,CURLOPT_OPENSOCKETFUNCTION,open_public);
+  curl_easy_setopt(c,CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(c,CURLOPT_SSL_VERIFYHOST,2L);
+#ifdef __3DS__
+  curl_easy_setopt(c,CURLOPT_SSL_CTX_FUNCTION,sslctx);
+#endif
+  curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT_MS,8000L);uint64_t now=net_now();uint64_t remain=b->deadline>now?b->deadline-now:1;curl_easy_setopt(c,CURLOPT_TIMEOUT_MS,(long)(remain<15000?remain:15000));
+  curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);curl_easy_setopt(c,CURLOPT_ACCEPT_ENCODING,"");curl_easy_setopt(c,CURLOPT_USERAGENT,"Manga3DS/0.0.2");
+  curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,receive);curl_easy_setopt(c,CURLOPT_WRITEDATA,out);
+  curl_easy_setopt(c,CURLOPT_HEADERFUNCTION,header);curl_easy_setopt(c,CURLOPT_HEADERDATA,out);
+  curl_easy_setopt(c,CURLOPT_NOPROGRESS,0L);curl_easy_setopt(c,CURLOPT_XFERINFOFUNCTION,progress);curl_easy_setopt(c,CURLOPT_XFERINFODATA,b);
+  if(!strcmp(method,"HEAD"))curl_easy_setopt(c,CURLOPT_NOBODY,1L);
+  if(!strcmp(method,"POST")){curl_easy_setopt(c,CURLOPT_POST,1L);curl_easy_setopt(c,CURLOPT_POSTFIELDS,body?(const char*)body:"");curl_easy_setopt(c,CURLOPT_POSTFIELDSIZE_LARGE,(curl_off_t)bodylen);}
+  CURLcode code=curl_easy_perform(c);b->bytes+=out->len;
+  if(code!=CURLE_OK){snprintf(err,160,"HTTPS: %s",curl_easy_strerror(code));goto cleanup;}
+  if(b->bytes>TOTAL){snprintf(err,160,"response budget exceeded");goto cleanup;}
+  curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&out->status);
+  char *redirect=NULL;curl_easy_getinfo(c,CURLINFO_REDIRECT_URL,&redirect);
+  if(out->status>=300&&out->status<400&&redirect){
+   if(!net_valid_url(redirect)||hop==5){snprintf(err,160,"unsafe or excessive redirect");goto cleanup;}
+   if(!same_origin(current,redirect)){send_headers=false;if(!strcmp(method,"POST")&&(out->status==307||out->status==308)){snprintf(err,160,"cross-origin POST redirect");goto cleanup;}}
+   if(out->status==303||((out->status==301||out->status==302)&&!strcmp(method,"POST"))){method="GET";body=NULL;bodylen=0;}
+   char *next=strdup(redirect);if(!next)goto cleanup;
+   curl_slist_free_all(list);curl_easy_cleanup(c);net_free(out);free(current);current=next;continue;
+  }
+  out->url=strdup(current);if(!out->url){snprintf(err,160,"allocation");goto cleanup;}
+  rc=0;
+ cleanup:curl_slist_free_all(list);curl_easy_cleanup(c);break;
+ }
+ free(current);if(rc)net_free(out);return rc;
+}
