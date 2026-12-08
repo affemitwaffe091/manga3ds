@@ -23,3 +23,16 @@ and 3DSX packaging PASS. No live source or physical hardware test yet.
 | 15. Release | NOT RUN |
 
 O3DS physical device availability unconfirmed. N3DS hardware test pending.
+
+## 0.0.2 development branch checkpoint
+- Native HTTPS host, unmodified Dark Legacy Comics extension: host live PASS
+  (catalogue, chapters, page list, image download of 650038 bytes).
+- Network policy unit tests PASS: URL, IP, header, cancellation.
+- Image decode and viewport host sanitizer tests PASS (local Linux container).
+  JPEG/PNG/WebP, 800x12000 synthetic PNG, corrupt and oversized inputs.
+- Native ARMv6K live diagnostic ELF, 3DSX and CIA build PASS.
+- CIA title 000400000ff4a400 installed on N3DS; physical execution pending.
+- Registry parser and installation/store implementation added, ARM compilation
+  passes; integration and malicious metadata/update rollback tests pending.
+- No stable release yet. Full UI, caching, Old 3DS verification and soak
+  tests remain outstanding.

@@ -39,3 +39,31 @@ image-test:
 	python3 tests/make-image-fixtures.py
 	$(CC) -std=c11 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -o build/image-test tests/image-test.c src/image.c src/viewport.c -ljpeg -lpng -lwebp
 	build/image-test
+
+WEBP ?= deps/webp
+CABUNDLE ?= /etc/ssl/certs/ca-certificates.crt
+ARMFLAGS := $(COMMON) -D__3DS__ -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -ffunction-sections -fdata-sections -I$(DEVKITPRO)/libctru/include -I$(DEVKITPRO)/portlibs/3ds/include -I$(WEBP)/include -specs=3dsx.specs -Wl,--gc-sections
+HW_SRC := src/hardware_probe.c src/runtime.c src/net.c src/image.c src/viewport.c $(QJS_SRC)
+HW_LIBS := -L$(WEBP)/lib -lwebpdecoder -L$(DEVKITPRO)/portlibs/3ds/lib -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -ljpeg -lpng -lz -L$(DEVKITPRO)/libctru/lib -lctru -lm
+.PHONY: hardware-probe
+hardware-probe: build/manga3ds-hw.3dsx
+build/reader-romfs/ca-bundle: $(CABUNDLE)
+	mkdir -p build/reader-romfs
+	cp $< $@
+build/manga3ds-hw.elf: $(HW_SRC) build/embedded.h $(wildcard src/*.h) | check-engine
+	$(ARM) $(ARMFLAGS) -o $@ $(HW_SRC) $(HW_LIBS)
+build/manga3ds-hw.3dsx: build/manga3ds-hw.elf build/reader-romfs/ca-bundle build/manga3ds-hw.smdh
+	$(DEVKITPRO)/tools/bin/3dsxtool $< $@ --smdh=build/manga3ds-hw.smdh --romfs=build/reader-romfs
+
+MAKEROM ?= /root/3ds-rc/tools/Project_CTR/makerom/bin/makerom
+BANNERTOOL ?= /root/3ds-rc/player/fourthtube/resource/tools/bannertool
+build/manga3ds-hw.smdh: 3ds/icon.png
+	mkdir -p build
+	$(DEVKITPRO)/tools/bin/smdhtool --create "Manga3DS" "Native manga reader hardware probe" "Manga3DS" $< $@
+build/manga3ds-hw.bnr: 3ds/banner.png 3ds/silence.wav
+	mkdir -p build
+	$(BANNERTOOL) makebanner -i $< -a 3ds/silence.wav -o $@
+build/manga3ds-hw.cia: build/manga3ds-hw.elf build/manga3ds-hw.smdh build/manga3ds-hw.bnr build/reader-romfs/ca-bundle 3ds/manga3ds-hw.rsf
+	cd build && $(MAKEROM) -f cia -elf manga3ds-hw.elf -rsf ../3ds/manga3ds-hw.rsf -icon manga3ds-hw.smdh -banner manga3ds-hw.bnr -o manga3ds-hw.cia
+.PHONY: hardware-cia
+hardware-cia: build/manga3ds-hw.cia

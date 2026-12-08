@@ -10,14 +10,14 @@
 #else
 #include <time.h>
 #endif
-struct Runtime{JSRuntime *rt;JSContext *ctx;atomic_bool cancel;NetBudget net;uint64_t deadline;};
+struct Runtime{JSRuntime *rt;JSContext *ctx;atomic_bool cancel;atomic_bool *external_cancel;NetBudget net;uint64_t deadline;};
 static void *jc(void *o,size_t n,size_t s){(void)o;return calloc(n,s);}
 static void *jm(void *o,size_t n){(void)o;return malloc(n);}
 static void jf(void *o,void *p){(void)o;free(p);}
 static void *jr(void *o,void *p,size_t n){(void)o;return realloc(p,n);}
 static size_t ju(const void *p){return p?malloc_usable_size((void*)p):0;}
 static const JSMallocFunctions allocs={jc,jm,jf,jr,ju};
-static int interrupted(JSContext *ctx,void *opaque){(void)ctx;Runtime *r=opaque;return atomic_load(&r->cancel)||net_now()>=r->deadline;}
+static int interrupted(JSContext *ctx,void *opaque){(void)ctx;Runtime *r=opaque;return atomic_load(&r->cancel)||(r->external_cancel&&atomic_load(r->external_cancel))||net_now()>=r->deadline;}
 static void errval(JSContext *c,JSValue v,char err[256]){const char *s=JS_ToCString(c,v);snprintf(err,256,"%s",s?s:"JavaScript error");if(s)JS_FreeCString(c,s);}
 static int exception(JSContext *c,char err[256]){JSValue v=JS_GetException(c);errval(c,v,err);JS_FreeValue(c,v);return -1;}
 static int eval(JSContext *c,const char *s,size_t n,const char *name,char err[256]){JSValue v=JS_Eval(c,s,n,name,JS_EVAL_TYPE_GLOBAL);if(JS_IsException(v))return exception(c,err);JS_FreeValue(c,v);return 0;}
@@ -70,7 +70,7 @@ done:
  for(unsigned i=0;i<32;i++){if(h[i].key)JS_FreeCString(c,h[i].key);if(h[i].value)JS_FreeCString(c,h[i].value);}
  if(url)JS_FreeCString(c,url);if(method)JS_FreeCString(c,method);JS_FreeValue(c,bodybuf);net_free(&response);return result;
 }
-static void begin(Runtime *r){atomic_store(&r->cancel,false);r->deadline=net_now()+45000;r->net=(NetBudget){&r->cancel,r->deadline,0,0};}
+static void begin(Runtime *r){atomic_store(&r->cancel,false);r->deadline=net_now()+45000;r->net=(NetBudget){r->external_cancel?r->external_cancel:&r->cancel,r->deadline,0,0};}
 static JSValue call(Runtime *r,const char *name,int argc,JSValue *args,char err[256]){
  JSContext *c=r->ctx;JSValue global=JS_GetGlobalObject(c),fn=JS_GetPropertyStr(c,global,name);JSValue p=JS_Call(c,fn,global,argc,args);JS_FreeValue(c,fn);JS_FreeValue(c,global);
  for(int i=0;i<argc;i++)JS_FreeValue(c,args[i]);
@@ -100,6 +100,7 @@ Runtime *runtime_open(bool newer,const char *bundle,size_t n,const char *meta,ch
 oom:snprintf(err,256,"runtime allocation");
 fail:runtime_close(r);return NULL;
 }
+void runtime_set_cancel_flag(Runtime *r,atomic_bool *flag){if(r)r->external_cancel=flag;}
 void runtime_cancel(Runtime *r){if(r)atomic_store(&r->cancel,true);}
 void runtime_close(Runtime *r){if(!r)return;if(r->ctx)JS_FreeContext(r->ctx);if(r->rt)JS_FreeRuntime(r->rt);free(r);}
 static int json_result(Runtime *r,const char *name,int argc,JSValue *args,char **out,char err[256]){

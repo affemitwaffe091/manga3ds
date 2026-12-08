@@ -1,0 +1,91 @@
+BasicInfo:
+  Title: Manga3DS
+  ProductCode: CTR-P-M3DS
+  Logo: Homebrew
+RomFs:
+  RootPath: reader-romfs
+TitleInfo:
+  Category: Application
+  UniqueId: 0xff4a4
+Option:
+  UseOnSD: true
+  FreeProductCode: true
+  EnableCrypt: false
+  EnableCompress: true
+AccessControlInfo:
+  CoreVersion: 2
+  DescVersion: 2
+  ReleaseKernelMajor: "02"
+  ReleaseKernelMinor: "44"
+  FileSystemAccess:
+    - DirectSdmc
+    - DirectSdmcWrite
+  MemoryType: Application
+  SystemMode: 64MB
+  IdealProcessor: 0
+  AffinityMask: 1
+  Priority: 16
+  MaxCpu: 0xFF
+  HandleTableSize: 0x200
+  DisableDebug: false
+  CanUseNonAlphabetAndNumber: true
+  CanShareDeviceMemory: true
+  SpecialMemoryArrange: true
+  SystemModeExt: 124MB
+  CpuSpeed: 804MHz
+  EnableL2Cache: true
+  SystemCallAccess:
+    ControlMemory: 1
+    QueryMemory: 2
+    ExitProcess: 3
+    CreateThread: 8
+    ExitThread: 9
+    SleepThread: 10
+    GetThreadPriority: 11
+    ReleaseMutex: 20
+    CreateEvent: 23
+    SignalEvent: 24
+    ClearEvent: 25
+    CreateMemoryBlock: 30
+    MapMemoryBlock: 31
+    UnmapMemoryBlock: 32
+    CreateAddressArbiter: 33
+    ArbitrateAddress: 34
+    CloseHandle: 35
+    WaitSynchronization1: 36
+    WaitSynchronizationN: 37
+    DuplicateHandle: 39
+    GetSystemTick: 40
+    ConnectToPort: 45
+    SendSyncRequest: 50
+    GetResourceLimit: 56
+    GetResourceLimitLimitValues: 57
+    GetResourceLimitCurrentValues: 58
+    Break: 60
+    InvalidateProcessDataCache: 82
+    FlushProcessDataCache: 84
+  ServiceAccessControl:
+    - APT:U
+    - ac:u
+    - cfg:u
+    - fs:USER
+    - gsp::Gpu
+    - gsp::Lcd
+    - hid:USER
+    - ir:rst
+    - ptm:u
+    - soc:U
+    - ssl:C
+SystemControlInfo:
+  SaveDataSize: 0KB
+  RemasterVersion: 2
+  StackSize: 0x100000
+  Dependency:
+    ac: 0x0004013000002402
+    cfg: 0x0004013000001702
+    gsp: 0x0004013000001c02
+    hid: 0x0004013000001d02
+    ir: 0x0004013000003302
+    ptm: 0x0004013000002202
+    socket: 0x0004013000002e02
+    ssl: 0x0004013000002f02

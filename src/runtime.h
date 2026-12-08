@@ -9,6 +9,7 @@ int runtime_catalog(Runtime *r,const char *mode,unsigned page,const char *query,
 int runtime_list(Runtime *r,bool pages,unsigned index,char **json,char err[256]);
 int runtime_image(Runtime *r,unsigned index,unsigned char **bytes,size_t *len,char err[256]);
 void runtime_cancel(Runtime *r);
+void runtime_set_cancel_flag(Runtime *r,atomic_bool *flag);
 const char *runtime_fixture_bundle(size_t *len);
 const char *runtime_fixture_meta(void);
 #endif
