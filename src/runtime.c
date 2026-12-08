@@ -1,4 +1,5 @@
 #include "runtime.h"
+#include "urlhost.h"
 #include "quickjs.h"
 #include "embedded.h"
 #include <stdio.h>
@@ -113,12 +114,9 @@ Runtime *runtime_open(bool newer,const char *bundle,size_t n,const char *meta,ch
  JS_SetMemoryLimit(r->rt,(newer?24:12)*1024*1024);JS_SetMaxStackSize(r->rt,192*1024);JS_SetInterruptHandler(r->rt,interrupted,r);
  r->ctx=JS_NewContext(r->rt);if(!r->ctx)goto oom;
  JSContext *c=r->ctx;JS_SetContextOpaque(c,r);begin(r);
- JSValue g=JS_GetGlobalObject(c);JS_SetPropertyStr(c,g,"__nativeFetch",JS_NewCFunction(c,native_fetch,"__nativeFetch",4));JS_SetPropertyStr(c,g,"__trace",JS_NewCFunction(c,native_trace,"__trace",1));JS_SetPropertyStr(c,g,"__now",JS_NewCFunction(c,native_now,"__now",0));JS_SetPropertyStr(c,g,"__decode",JS_NewCFunction(c,native_decode,"__decode",1));JS_SetPropertyStr(c,g,"__encode",JS_NewCFunction(c,native_encode,"__encode",1));JS_FreeValue(c,g);
- if(eval(c,polyfills,polyfills_len,"polyfills.js",err)||eval(c,dependencies,dependencies_len,"deps.js",err)||eval(c,hostjs,hostjs_len,"host.js",err)||eval(c,bundle,n,"extension.js",err))goto fail;
-#ifdef __3DS__
- const char *probes="for(const [n,f] of [['normalize',()=> 'darklegacycomics.com'.normalize('NFC')],['headers',()=>Object.fromEntries(new Headers({Test:'hello'}))],['URL',()=>new URL('https://www.darklegacycomics.com/specials/3').href],['relative URL',()=>new URL('../comics/1.jpg','https://www.darklegacycomics.com/specials/3').href],['HTML',()=>mangaLoad('<div><img src=hello></div>')('img').attr('src')]]){try{f();__trace('probe '+n+' OK')}catch(e){__trace('probe '+n+' FAIL '+String(e));__trace(String(e.stack))}}";
- if(eval(c,probes,strlen(probes),"probes",err))goto fail;
-#endif
+ JSValue g=JS_GetGlobalObject(c);JS_SetPropertyStr(c,g,"__nativeFetch",JS_NewCFunction(c,native_fetch,"__nativeFetch",4));JS_SetPropertyStr(c,g,"__trace",JS_NewCFunction(c,native_trace,"__trace",1));JS_SetPropertyStr(c,g,"__nativeURL",JS_NewCFunction(c,manga_url,"__nativeURL",4));JS_SetPropertyStr(c,g,"__now",JS_NewCFunction(c,native_now,"__now",0));JS_SetPropertyStr(c,g,"__decode",JS_NewCFunction(c,native_decode,"__decode",1));JS_SetPropertyStr(c,g,"__encode",JS_NewCFunction(c,native_encode,"__encode",1));JS_FreeValue(c,g);
+ if(eval(c,polyfills,polyfills_len,"polyfills.js",err)||eval(c,dependencies,dependencies_len,"deps.js",err)||eval(c,nativeurl,nativeurl_len,"native-url.js",err)||eval(c,hostjs,hostjs_len,"host.js",err)||eval(c,bundle,n,"extension.js",err))goto fail;
+
  JSValue arg=JS_ParseJSON(c,meta,strlen(meta),"meta.json");if(JS_IsException(arg)){exception(c,err);goto fail;}
  JSValue result=call(r,"__openSource",1,&arg,err);if(JS_IsException(result))goto fail;JS_FreeValue(c,result);return r;
 oom:snprintf(err,256,"runtime allocation");
@@ -134,7 +132,7 @@ static int json_result(Runtime *r,const char *name,int argc,JSValue *args,char *
 int runtime_catalog(Runtime *r,const char *mode,unsigned page,const char *query,char **out,char err[256]){JSContext *c=r->ctx;JSValue args[]={JS_NewString(c,mode),JS_NewUint32(c,page),JS_NewString(c,query?query:"")};return json_result(r,"__catalog",3,args,out,err);}
 int runtime_list(Runtime *r,bool pages,unsigned index,char **out,char err[256]){JSValue v=JS_NewUint32(r->ctx,index);return json_result(r,pages?"__pages":"__chapters",1,&v,out,err);}
 int runtime_image(Runtime *r,unsigned index,unsigned char **bytes,size_t *len,char err[256]){
- *bytes=NULL;*len=0;begin(r);JSContext *c=r->ctx;JSValue arg=JS_NewUint32(c,index),v=call(r,"__image",1,&arg,err);if(JS_IsException(v))return -1;
+ *bytes=NULL;*len=0;begin(r);r->deadline=net_now()+75000;r->net.deadline=r->deadline;JSContext *c=r->ctx;JSValue arg=JS_NewUint32(c,index),v=call(r,"__image",1,&arg,err);if(JS_IsException(v))return -1;
  JSValue ab;uint8_t *p;size_t n;if(!byteview(c,v,&ab,&p,&n)&&n&&n<=4*1024*1024){*bytes=malloc(n);if(*bytes){memcpy(*bytes,p,n);*len=n;}}
  JS_FreeValue(c,ab);JS_FreeValue(c,v);if(!*bytes){snprintf(err,256,"invalid or oversized image");return -1;}return 0;
 }

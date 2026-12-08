@@ -70,7 +70,14 @@ static void headers_free(Response *r){for(size_t i=0;i<r->count;i++){free(r->hea
 void net_free(Response *r){headers_free(r);free(r->data);free(r->url);memset(r,0,sizeof(*r));}
 static size_t receive(char *p,size_t a,size_t b,void *opaque){
  Response *r=opaque;if(a&&b>SIZE_MAX/a)return 0;size_t n=a*b;if(n>CAP-r->len)return 0;
- unsigned char *q=realloc(r->data,r->len+n+1);if(!q)return 0;r->data=q;memcpy(q+r->len,p,n);r->len+=n;q[r->len]=0;return n;
+ size_t need=r->len+n+1;
+ if(need>r->capacity){
+  size_t cap=r->capacity?r->capacity:16384;
+  while(cap<need)cap=cap>(CAP+1)/2?CAP+1:cap*2;
+  unsigned char *q=realloc(r->data,cap);if(!q)return 0;
+  r->data=q;r->capacity=cap;
+ }
+ memcpy(r->data+r->len,p,n);r->len+=n;r->data[r->len]=0;return n;
 }
 static size_t header(char *p,size_t a,size_t b,void *opaque){
  Response *r=opaque;if(a&&b>SIZE_MAX/a)return 0;size_t n=a*b;
@@ -106,15 +113,18 @@ int net_request(NetBudget *b,const char *url,const char *method,const unsigned c
 #ifdef __3DS__
   curl_easy_setopt(c,CURLOPT_SSL_CTX_FUNCTION,sslctx);
 #endif
-  curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT_MS,8000L);uint64_t now=net_now();uint64_t remain=b->deadline>now?b->deadline-now:1;curl_easy_setopt(c,CURLOPT_TIMEOUT_MS,(long)(remain<15000?remain:15000));
-  curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);curl_easy_setopt(c,CURLOPT_ACCEPT_ENCODING,"");curl_easy_setopt(c,CURLOPT_USERAGENT,"Manga3DS/0.0.2");
+  curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT_MS,8000L);uint64_t now=net_now();uint64_t remain=b->deadline>now?b->deadline-now:1;curl_easy_setopt(c,CURLOPT_TIMEOUT_MS,(long)(remain<60000?remain:60000));
+  curl_easy_setopt(c,CURLOPT_BUFFERSIZE,65536L);curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);curl_easy_setopt(c,CURLOPT_ACCEPT_ENCODING,"");curl_easy_setopt(c,CURLOPT_USERAGENT,"Manga3DS/0.0.2");
   curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,receive);curl_easy_setopt(c,CURLOPT_WRITEDATA,out);
   curl_easy_setopt(c,CURLOPT_HEADERFUNCTION,header);curl_easy_setopt(c,CURLOPT_HEADERDATA,out);
   curl_easy_setopt(c,CURLOPT_NOPROGRESS,0L);curl_easy_setopt(c,CURLOPT_XFERINFOFUNCTION,progress);curl_easy_setopt(c,CURLOPT_XFERINFODATA,b);
   if(!strcmp(method,"HEAD"))curl_easy_setopt(c,CURLOPT_NOBODY,1L);
   if(!strcmp(method,"POST")){curl_easy_setopt(c,CURLOPT_POST,1L);curl_easy_setopt(c,CURLOPT_POSTFIELDS,body?(const char*)body:"");curl_easy_setopt(c,CURLOPT_POSTFIELDSIZE_LARGE,(curl_off_t)bodylen);}
   CURLcode code=curl_easy_perform(c);b->bytes+=out->len;
-  if(code!=CURLE_OK){snprintf(err,160,"HTTPS: %s",curl_easy_strerror(code));goto cleanup;}
+  if(code!=CURLE_OK){
+   double total=0;curl_easy_getinfo(c,CURLINFO_TOTAL_TIME,&total);
+   snprintf(err,160,"HTTPS: %s (%zu bytes, %.1fs)",curl_easy_strerror(code),out->len,total);goto cleanup;
+  }
   if(b->bytes>TOTAL){snprintf(err,160,"response budget exceeded");goto cleanup;}
   curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&out->status);
   char *redirect=NULL;curl_easy_getinfo(c,CURLINFO_REDIRECT_URL,&redirect);

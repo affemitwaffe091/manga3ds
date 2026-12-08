@@ -10,10 +10,10 @@ test: build/probe-host
 	build/probe-host
 check-engine:
 	test "$$(git -C $(QJS) rev-parse HEAD)" = "$(QJS_REV)"
-build/deps.js: src/deps.js package-lock.json
+build/deps.js: src/deps.js src/ascii-domain.js package-lock.json
 	mkdir -p build
-	node_modules/.bin/esbuild src/deps.js --bundle --platform=browser --target=es2022 --minify --outfile=$@
-build/embedded.h: scripts/embed.py src/host.js src/polyfills.js build/deps.js fixtures/extension.js fixtures/meta.json fixtures/flow.js
+	node_modules/.bin/esbuild src/deps.js --bundle --platform=browser --target=es2022 --alias:tr46=./src/ascii-domain.js --minify --outfile=$@
+build/embedded.h: scripts/embed.py src/native-url.js src/host.js src/polyfills.js build/deps.js fixtures/extension.js fixtures/meta.json fixtures/flow.js
 	python3 scripts/embed.py
 build/probe-host: src/probe.c $(QJS_SRC) build/embedded.h | check-engine
 	$(CC) $(COMMON) -o $@ $(filter %.c,$^) -lm -pthread
@@ -23,7 +23,7 @@ build/net-test: tests/net-test.c src/net.c src/net.h
 .PHONY: net-test live-test
 net-test: build/net-test
 	build/net-test
-build/live-test: tests/live-test.c src/runtime.c src/net.c $(QJS_SRC) build/embedded.h src/runtime.h src/net.h | check-engine
+build/live-test: tests/live-test.c src/runtime.c src/urlhost.c src/net.c $(QJS_SRC) build/embedded.h src/runtime.h src/net.h | check-engine
 	$(CC) $(COMMON) -o $@ $(filter %.c,$^) -lcurl -lm -pthread
 live-test: build/live-test
 	build/live-test
@@ -38,7 +38,7 @@ image-test:
 WEBP ?= deps/webp
 CABUNDLE ?= /etc/ssl/certs/ca-certificates.crt
 ARMFLAGS := $(COMMON) -D__3DS__ -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -ffunction-sections -fdata-sections -I$(DEVKITPRO)/libctru/include -I$(DEVKITPRO)/portlibs/3ds/include -I$(WEBP)/include -specs=3dsx.specs -Wl,--gc-sections
-HW_SRC := src/hardware_probe.c src/runtime.c src/net.c src/image.c src/viewport.c $(QJS_SRC)
+HW_SRC := src/hardware_probe.c src/runtime.c src/urlhost.c src/net.c src/image.c src/viewport.c $(QJS_SRC)
 HW_LIBS := -L$(WEBP)/lib -lwebpdecoder -L$(DEVKITPRO)/portlibs/3ds/lib -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -ljpeg -lpng -lz -L$(DEVKITPRO)/libctru/lib -lctru -lm
 .PHONY: hardware-probe
 hardware-probe: hardware-cia
@@ -60,7 +60,7 @@ build/manga3ds-hw.cia: build/manga3ds-hw.elf build/manga3ds-hw.smdh build/manga3
 .PHONY: hardware-cia
 hardware-cia: build/manga3ds-hw.cia
 
-READER_SRC := src/app.c src/runtime.c src/net.c src/registry.c src/image.c src/viewport.c $(QJS_SRC)
+READER_SRC := src/app.c src/runtime.c src/urlhost.c src/net.c src/registry.c src/image.c src/viewport.c $(QJS_SRC)
 READER_LIBS := -ljansson
 .PHONY: reader
 reader: build/manga3ds.cia
@@ -71,3 +71,9 @@ build/manga3ds.smdh: 3ds/icon.png
 	$(DEVKITPRO)/tools/bin/smdhtool --create "Manga3DS" "Native manga and webcomic reader" "Manga3DS" $< $@
 build/manga3ds.cia: build/manga3ds-reader.elf build/manga3ds.smdh build/manga3ds-hw.bnr build/reader-romfs/ca-bundle 3ds/manga3ds-hw.rsf
 	cd build && $(MAKEROM) -f cia -elf manga3ds-reader.elf -rsf ../3ds/manga3ds-hw.rsf -icon manga3ds.smdh -banner manga3ds-hw.bnr -o manga3ds.cia
+
+.PHONY: url-test
+url-test: build/url-test
+	build/url-test
+build/url-test: tests/url-test.c src/runtime.c src/urlhost.c src/net.c $(QJS_SRC) build/embedded.h $(wildcard src/*.h) | check-engine
+	$(CC) $(COMMON) -o $@ $(filter %.c,$^) -lcurl -lm -pthread

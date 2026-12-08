@@ -5,7 +5,7 @@
 #include <stdatomic.h>
 #include <curl/curl.h>
 typedef struct { char *key,*value; } Header;
-typedef struct { unsigned char *data; size_t len; long status; char *url; Header headers[64]; size_t count; } Response;
+typedef struct { unsigned char *data; size_t len,capacity; long status; char *url; Header headers[64]; size_t count; } Response;
 typedef struct { atomic_bool *cancel; uint64_t deadline; size_t bytes; unsigned requests; } NetBudget;
 uint64_t net_now(void);
 int net_init(const char *ca);

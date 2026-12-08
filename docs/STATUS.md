@@ -45,3 +45,21 @@ O3DS physical device availability unconfirmed. N3DS hardware test pending.
 - ARMv6K Linux/QEMU JS tests PASS for normalization, Headers, URL, relative URL and HTML selectors. This does not substitute for 3DS newlib tests.
 - Interactive UI, extension registry and reader controls implemented; physical registry and image navigation tests pending.
 - Diagnostic stack trace and individual JS probes added; new CIA built, verification pending.
+
+## First native source-to-screen result
+- CIA HOME Menu launch PASS (direct button input; FBI no longer required).
+- Fixed console-specific URL-processing blocker by using libcurl URL resolution
+  via a native host binding. Unmodified upstream extension still passes host
+  live and URL regression tests. ASCII hostname policy; full WHATWG/IDNA
+  equivalence is not claimed.
+- Physical N3DS live registry retrieval PASS: 254 entries after SAFE and
+  compatibility filters. Installation/update tests remain pending.
+- Physical N3DS live chapter page list PASS: nine pages.
+- Larger images originally timed out at 15 seconds. Bounded transfer deadline
+  and geometric receive-buffer growth fixed the observed failure.
+- Page 1 (650038 bytes, decoded 1008x2387) and page 2 (675401 bytes,
+  decoded 1008x2694) fetched and rendered directly on the console. Page
+  switching and zoom verified by screenshots and logs.
+- Wide mode toggles, but the remote screenshot captures only part of the
+  800-column framebuffer; visual correctness is not yet verified.
+- CIA-only development; no stable release or Old 3DS hardware claim.
