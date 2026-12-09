@@ -24,7 +24,7 @@
  {DEX_HOST_CAST,SMANGA,NULL,NULL,"v=>hostIs(v,'manga')"}, \
  {DEX_HOST_NEW,PAGE,NULL,NULL,"()=>hostTag('mangasPage',{})"}, \
  {DEX_HOST_DIRECT,PAGE,"<init>","(Ljava/util/List;Z)V","(v,a,next)=>{const p=hostData(v,'mangasPage');p.mangas=hostData(a,'list').items.slice();if(!p.mangas.every(x=>hostIs(x,'manga')))throw Error('MangasPage entries');p.hasNextPage=!!next}"}
-static const DexHostBinding kei_host_bindings[]={JAVA_BINDINGS,KEI_MODEL_BINDINGS
+static const DexHostBinding kei_host_bindings[]={JAVA_BINDINGS,JAVA_MORE_BINDINGS,KEI_MODEL_BINDINGS
 };
 #define KEI_HOST_BINDING_COUNT (sizeof(kei_host_bindings)/sizeof(*kei_host_bindings))
 #endif

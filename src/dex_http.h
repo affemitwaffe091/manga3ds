@@ -54,12 +54,27 @@
  {DEX_HOST_VIRTUAL,HTTP_BODY,"byteStream","()Ljava/io/InputStream;","v=>{const b=hostData(v,'body');if(b.closed)throw Error('Closed body');return hostTag('stream',{text:b.text,closed:false})}"}, \
  {DEX_HOST_STATIC,"Lkotlin/io/CloseableKt;","closeFinally","(Ljava/io/Closeable;Ljava/lang/Throwable;)V","(v,e)=>{if(v===0)return;if(!hostIs(v,'stream')&&!hostIs(v,'body')&&!hostIs(v,'response'))throw Error('Unsupported closeable');v.closed=true;v.text=''}"}, \
  {DEX_HOST_STATIC,"Lorg/jsoup/Jsoup;","parse","(Ljava/io/InputStream;Ljava/lang/String;Ljava/lang/String;)" DOM_DOC,"(v,charset,url)=>{const s=hostData(v,'stream');if(s.closed||charset!==0&&String(charset).toLowerCase()!=='utf-8')throw Error('Unsupported input encoding');const q=mangaLoad(s.text);let base=url;const b=q('base[href]').first().attr('href');if(b){try{base=new URL(b,url).href}catch{}}return hostTag('document',{q,base})}"}, \
- {DEX_HOST_VIRTUAL,DOM_DOC,"select","(Ljava/lang/String;)" DOM_ELS,"(v,s)=>{const d=hostData(v,'document'),a=d.q(s).toArray();if(a.length>16384)throw Error('DOM selection limit');return hostTag('list',{items:a.map(n=>hostTag('element',{q:d.q,n,base:d.base})),mutable:false})}"}, \
- {DEX_HOST_VIRTUAL,DOM_EL,"select","(Ljava/lang/String;)" DOM_ELS,"(v,s)=>{const e=hostData(v,'element'),a=e.q(e.n).find(s).toArray();if(a.length>16384)throw Error('DOM selection limit');return hostTag('list',{items:a.map(n=>hostTag('element',{q:e.q,n,base:e.base})),mutable:false})}"}, \
- {DEX_HOST_VIRTUAL,DOM_EL,"selectFirst","(Ljava/lang/String;)" DOM_EL,"(v,s)=>{const e=hostData(v,'element'),n=e.q(e.n).find(s).first().get(0);return n?hostTag('element',{q:e.q,n,base:e.base}):0}"}, \
+ {DEX_HOST_VIRTUAL,DOM_DOC,"select","(Ljava/lang/String;)" DOM_ELS,"(v,s)=>{const d=hostData(v,'document'),a=d.q(jsoupSelector(s)).toArray();if(a.length>16384)throw Error('DOM selection limit');return hostTag('list',{items:a.map(n=>hostTag('element',{q:d.q,n,base:d.base})),mutable:false})}"}, \
+ {DEX_HOST_VIRTUAL,DOM_EL,"select","(Ljava/lang/String;)" DOM_ELS,"(v,s)=>{const e=hostData(v,'element'),a=e.q(e.n).find(jsoupSelector(s)).toArray();if(a.length>16384)throw Error('DOM selection limit');return hostTag('list',{items:a.map(n=>hostTag('element',{q:e.q,n,base:e.base})),mutable:false})}"}, \
+ {DEX_HOST_VIRTUAL,DOM_EL,"selectFirst","(Ljava/lang/String;)" DOM_EL,"(v,s)=>{const e=hostData(v,'element'),n=e.q(e.n).find(jsoupSelector(s)).first().get(0);return n?hostTag('element',{q:e.q,n,base:e.base}):0}"}, \
  {DEX_HOST_VIRTUAL,DOM_EL,"text","()Ljava/lang/String;","v=>{const e=hostData(v,'element');return e.q(e.n).text().replace(/\\s+/g,' ').trim()}"}, \
  {DEX_HOST_VIRTUAL,DOM_EL,"ownText","()Ljava/lang/String;","v=>{const e=hostData(v,'element');return e.q(e.n).contents().toArray().filter(n=>n.type==='text').map(n=>n.data).join('').replace(/\\s+/g,' ').trim()}"}, \
  {DEX_HOST_VIRTUAL,DOM_EL,"absUrl","(Ljava/lang/String;)Ljava/lang/String;","(v,k)=>{const e=hostData(v,'element'),s=e.q(e.n).attr(k);if(!s)return '';try{return new URL(s,e.base).href}catch{return ''}}"}, \
  {DEX_HOST_VIRTUAL,DOM_ELS,"text","()Ljava/lang/String;","v=>hostData(v,'list').items.map(e=>{hostData(e,'element');return e.q(e.n).text().replace(/\\s+/g,' ').trim()}).join(' ').trim()"}, \
- {DEX_HOST_CAST,DOM_EL,NULL,NULL,"v=>hostIs(v,'element')"}
+ {DEX_HOST_CAST,DOM_EL,NULL,NULL,"v=>hostIs(v,'element')"}, \
+ {DEX_HOST_VIRTUAL,DOM_DOC,"selectFirst","(Ljava/lang/String;)" DOM_EL,"(v,s)=>{const d=hostData(v,'document'),n=d.q(jsoupSelector(s)).first().get(0);return n?hostTag('element',{q:d.q,n,base:d.base}):0}"}, \
+ {DEX_HOST_VIRTUAL,DOM_EL,"attr","(Ljava/lang/String;)Ljava/lang/String;","(v,k)=>{return jsoupAttr(hostData(v,'element'),k)}"}, \
+ {DEX_HOST_VIRTUAL,DOM_EL,"hasAttr","(Ljava/lang/String;)Z","(v,k)=>{const e=hostData(v,'element');return Number(e.q(e.n).attr(k)!==undefined)}"}, \
+ {DEX_HOST_VIRTUAL,DOM_ELS,"hasAttr","(Ljava/lang/String;)Z","(v,k)=>Number(hostData(v,'list').items.some(e=>e.q(e.n).attr(k)!==undefined))"}, \
+ {DEX_HOST_VIRTUAL,DOM_ELS,"attr","(Ljava/lang/String;)Ljava/lang/String;","(v,k)=>{for(const e of hostData(v,'list').items){if(e.q(e.n).attr(k.startsWith('abs:')?k.slice(4):k)!==undefined)return jsoupAttr(e,k)}return ''}"}, \
+ {DEX_HOST_VIRTUAL,HTTP_URL,"queryParameter","(Ljava/lang/String;)Ljava/lang/String;","(v,k)=>new URL(hostData(v,'httpUrl').url).searchParams.get(k)??0"}, \
+ {DEX_HOST_VIRTUAL,DOM_EL,"closest","(Ljava/lang/String;)" DOM_EL,"(v,k)=>{const e=hostData(v,'element'),n=e.q(e.n).closest(jsoupSelector(k)).get(0);return n?hostTag('element',{q:e.q,n,base:e.base}):0}"}, \
+ {DEX_HOST_VIRTUAL,DOM_ELS,"last","()" DOM_EL,"v=>hostData(v,'list').items.slice(-1)[0]??0"}, \
+ {DEX_HOST_VIRTUAL,DOM_ELS,"first","()" DOM_EL,"v=>hostData(v,'list').items[0]??0"}, \
+ {DEX_HOST_STATIC,"Landroid/net/Uri;","encode","(Ljava/lang/String;)Ljava/lang/String;","s=>{if(s===0)return 0;if(typeof s!=='string')throw Error('URI encode type');return encodeURIComponent(s)}"}, \
+ {DEX_HOST_NEW,"Ljava/net/URI;",NULL,NULL,"()=>hostTag('uri',{})"}, \
+ {DEX_HOST_DIRECT,"Ljava/net/URI;","<init>","(Ljava/lang/String;)V","(v,s)=>{hostData(v,'uri');if(typeof s!=='string'||/[\\x00-\\x20<>\\x22{}|^]/.test(s)||/%(?![0-9a-fA-F]{2})/.test(s))throw javaError('URISyntaxException');const m=/^(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?(?:\\/\\/[^/?#]*)?([^?#]*)(?:\\?([^#]*))?(?:#(.*))?$/.exec(s);if(!m)throw javaError('URISyntaxException');try{v.path=decodeURIComponent(m[1]);v.query=m[2]===undefined?0:decodeURIComponent(m[2]);v.fragment=m[3]===undefined?0:decodeURIComponent(m[3])}catch(e){throw javaError('URISyntaxException')}}"}, \
+ {DEX_HOST_VIRTUAL,"Ljava/net/URI;","getPath","()Ljava/lang/String;","v=>hostData(v,'uri').path"}, \
+ {DEX_HOST_VIRTUAL,"Ljava/net/URI;","getQuery","()Ljava/lang/String;","v=>hostData(v,'uri').query"}, \
+ {DEX_HOST_VIRTUAL,"Ljava/net/URI;","getFragment","()Ljava/lang/String;","v=>hostData(v,'uri').fragment"}
 #endif

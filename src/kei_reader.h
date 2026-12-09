@@ -7,6 +7,7 @@ typedef struct KeiReader KeiReader;
 /* Receives the already signature-verified archive and its SHA-256. A
  * separately pinned DEX digest is checked before any internal ABI binding. */
 KeiReader *kei_reader_compile(const apk_extension *apk,const char *archive_hash,bool newer,char err[256]);
+json_t *kei_reader_catalogue(KeiReader *r,atomic_bool *cancel,char err[256]);
 void kei_reader_close(KeiReader *r);
 json_t *kei_reader_list(KeiReader *r,bool pages,json_t *input,atomic_bool *cancel,char err[256]);
 int kei_reader_image(KeiReader *r,json_t *page,atomic_bool *cancel,unsigned char **bytes,size_t *len,char err[256]);

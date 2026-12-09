@@ -21,7 +21,7 @@ static int exception_kind(const Dex *d,unsigned type){
   "Ljava/lang/NullPointerException;","Ljava/lang/IndexOutOfBoundsException;","Ljava/lang/ArrayIndexOutOfBoundsException;",
   "Ljava/lang/NumberFormatException;","Ljava/io/IOException;","Ljava/lang/Error;",
   "Ljava/lang/LinkageError;","Ljava/lang/NoSuchFieldError;","Ljava/time/DateTimeException;","Ljava/time/format/DateTimeParseException;",
-  "Ljava/lang/ClassCastException;","Ljava/lang/UnsupportedOperationException;"};
+  "Ljava/lang/ClassCastException;","Ljava/lang/UnsupportedOperationException;","Ljava/net/URISyntaxException;"};
  for(unsigned i=0;i<sizeof(names)/sizeof(*names);i++)if(type_eq(d,type,names[i]))return i+1;
  return 0;
 }

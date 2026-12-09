@@ -456,7 +456,7 @@ static int compile_bundle(const void *image,size_t size,const char *cls,const ch
      "function fields(v,t){if(!isa(v,t))throw Error('DEX receiver');return v.fields;}"
      "function fieldAccess(v,t,id){const f=fields(v,t);if(!f||(v===sourceReceiver&&!Object.hasOwn(f,id)))throw Error('DEX source requires initialization');return f;}"
      "let sourceReceiver=null;",fuel?fuel:100000);
- add(&out,DEX_RUNTIME_HELPERS);
+ add(&out,"%s",DEX_RUNTIME_HELPERS);
  if(stateless&&(!emit_stateless_receiver(&d,&out,root_type)||!add(&out,"sourceReceiver=receiver;")||!emit_profile_seeds(&d,&bundle,&out,root_type)))goto fail;
  if(input_adapter&&!add(&out,"input=(%s)(input);",input_adapter))goto fail;
  if(point){
@@ -477,7 +477,11 @@ static int compile_bundle(const void *image,size_t size,const char *cls,const ch
  unsigned entry_type=u16(d.b+d.mo+8*entry),entry_flags=flags;
  if((entry_flags&8)&&!plan_init(&d,&bundle,entry_type)){why="Unsupported entry class initialization";goto fail;}
  if(!enqueue(&bundle,entry))goto fail;
- for(size_t i=0;i<callback_count;i++)if(!emit_callback(&d,&bundle,&out,callbacks+i)){why="Unsupported registered callback";goto fail;}
+ bundle.callbacks=callbacks;bundle.callback_count=callback_count;
+ if(stateless&&!plan_callbacks(&d,&bundle,root_type)){why="Unsupported root callback";goto fail;}
+ if(!stateless)for(size_t i=0;i<callback_count;i++){uint32_t t,id,f;unsigned n;
+  if(!stateless_entry(&d,callbacks[i].owner,callbacks[i].method,callbacks[i].signature,&t,&id,&f,&n)||!plan_callbacks(&d,&bundle,t)){why="Unsupported registered callback";goto fail;}
+ }
  /* The entry need not be first if its class initializer was queued. */
  const char *entry_sig=sig;
 
@@ -493,6 +497,7 @@ static int compile_bundle(const void *image,size_t size,const char *cls,const ch
   }
   add(&out,";");
  }
+ for(size_t i=0;i<callback_count;i++)if((bundle.callback_mask&(UINT32_C(1)<<i))&&!emit_callback(&d,&bundle,&out,callbacks+i)){why="Unsupported registered callback";goto fail;}
  for(unsigned i=0;i<bundle.init_count;i++){
   InitClass *c=bundle.inits+i;
   if(c->parent!=UINT32_MAX)add(&out,"parents[%u]=%u;",c->type,c->parent);

@@ -10,6 +10,8 @@ typedef struct {
  const DexHostBinding *bindings;size_t binding_count;
  InitClass inits[METHOD_LIMIT];unsigned init_count;
  unsigned trusted_profile;
+ const DexHostCallback *callbacks;size_t callback_count;
+ uint32_t callback_mask;
 } Bundle;
 
 static const uint8_t *class_def(const Dex *d,unsigned type){
@@ -173,6 +175,17 @@ static int plain_class(const Dex *d,const Bundle *b,unsigned type,Out *lineage,i
  }
  return 0;
 }
+static int emit_callback(const Dex *d,Bundle *b,Out *o,const DexHostCallback *cb);
+static int plan_callbacks(const Dex *d,Bundle *b,unsigned type){
+ for(size_t i=0;i<b->callback_count;i++){
+  const DexHostCallback *cb=b->callbacks+i;
+  if((b->callback_mask&(UINT32_C(1)<<i))||!type_eq(d,type,cb->owner))continue;
+  uint32_t root,id,flags;unsigned argc;
+  if(!stateless_entry(d,cb->owner,cb->method,cb->signature,&root,&id,&flags,&argc)||!enqueue(b,id))return 0;
+  b->callback_mask|=UINT32_C(1)<<i;
+ }
+ return 1;
+}
 static int emit_new(const Dex *d,Bundle *b,Out *out,unsigned dest,unsigned type){
  if(type_eq(d,type,"Ljava/lang/IllegalStateException;"))
   return add(out,"r[%u]=javaError('IllegalStateException');",dest);
@@ -183,7 +196,7 @@ static int emit_new(const Dex *d,Bundle *b,Out *out,unsigned dest,unsigned type)
   return h&&add(out,"r[%u]=(%s)();",dest,h->function);
  }
  const uint8_t *cls=class_def(d,type);
- if(!cls||(u32(cls+4)&0x600)||!plan_init(d,b,type))return 0;
+ if(!cls||(u32(cls+4)&0x600)||!plan_init(d,b,type)||!plan_callbacks(d,b,type))return 0;
  return add(out,"init(%u);r[%u]={types:[",type,dest)&&plain_class(d,b,type,out,b->suspend!=NULL)&&add(out,"],fields:Object.create(null)};");
 }
 /* One-dimensional int and reference arrays. The type ID and element type
@@ -443,6 +456,12 @@ static int emit_call(const Dex *d,Bundle *b,Out *out,unsigned caller,const uint8
   add(out,"if(s.text===null)throw Error('Uninitialized StringBuilder');");
   int append=words==2&&eq(d,name,"append")&&!strcmp(sig,"(Ljava/lang/String;)Ljava/lang/StringBuilder;");
   if(append)add(out,"const x=r[%u];if(x!==0&&typeof x!=='string')throw Error('DEX String');s.text+=x===0?'null':x;",args[1]);
+  else if(words==2&&eq(d,name,"append")&&!strcmp(sig,"(C)Ljava/lang/StringBuilder;")){
+   append=1;add(out,"s.text+=String.fromCharCode(r[%u]&65535);",args[1]);
+  }
+  else if(words==2&&eq(d,name,"append")&&!strcmp(sig,"(I)Ljava/lang/StringBuilder;")){
+   append=1;add(out,"s.text+=String(r[%u]|0);",args[1]);
+  }
   else if(words==2&&eq(d,name,"append")&&!strcmp(sig,"(Ljava/lang/Object;)Ljava/lang/StringBuilder;")){
    append=1;add(out,"const x=r[%u];if(x===0)s.text+='null';else if(typeof x==='string')s.text+=x;else if(hostIs(x,'number'))s.text+=String(x.value);else throw Error('Unsupported StringBuilder object');",args[1]);
   }

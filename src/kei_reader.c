@@ -1,11 +1,13 @@
 #include "kei_reader.h"
 #include "kei_profile_dark.h"
 #include "runtime.h"
+#include "kei_text_page.h"
+#include "kei_catalog.h"
 #include <mbedtls/md.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-struct KeiReader{char *chapter,*page,*image;bool newer;};
+struct KeiReader{char *catalogue,*chapter,*page,*image;bool newer,text_pages;};
 static const char *str(json_t *j,const char *key){return json_string_value(json_object_get(j,key));}
 static int hash_matches(const void *p,size_t n,const char *expected){
  const mbedtls_md_info_t *md=mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
@@ -14,36 +16,51 @@ static int hash_matches(const void *p,size_t n,const char *expected){
  for(unsigned i=0;i<32;i++)snprintf(hex+2*i,3,"%02x",hash[i]);
  return !strcmp(hex,expected);
 }
-void kei_reader_close(KeiReader *r){if(r){free(r->chapter);free(r->page);free(r->image);free(r);}}
+void kei_reader_close(KeiReader *r){if(r){free(r->catalogue);free(r->chapter);free(r->page);free(r->image);free(r);}}
 KeiReader *kei_reader_compile(const apk_extension *apk,const char *archive_hash,bool newer,char err[256]){
  if(!newer){snprintf(err,256,"Converted reading requires a New 3DS for now");return NULL;}
- if(!apk||!archive_hash||strcmp(archive_hash,DARK_APK_SHA)||strcmp(apk->package,DARK_PKG)||
-    apk->version_code!=106001||strcmp(apk->entry_class,DARK_ENTRY)||
-    !hash_matches(apk->dex,apk->dex_size,DARK_DEX_SHA)){
-  snprintf(err,256,"No verified reader ABI profile for this APK version");return NULL;
+ const KeiReaderProfile *profile=NULL;
+ if(apk&&archive_hash)for(size_t i=0;i<sizeof reader_profiles/sizeof *reader_profiles;i++){
+  const KeiReaderProfile *p=reader_profiles+i;
+  if(!strcmp(archive_hash,p->apk_sha)&&!strcmp(apk->package,p->package)&&
+     apk->version_code==p->version&&!strcmp(apk->entry_class,p->entry)&&
+     hash_matches(apk->dex,apk->dex_size,p->dex_sha)){profile=p;break;}
  }
- KeiReader *r=calloc(1,sizeof(*r));if(!r){snprintf(err,256,"Reader allocation");return NULL;}r->newer=newer;
+ if(!profile){snprintf(err,256,"No verified reader ABI profile for this APK version");return NULL;}
+ DexHostBinding bindings[sizeof reader_common_bindings/sizeof *reader_common_bindings+3+16];
+ memcpy(bindings,reader_common_bindings,sizeof reader_common_bindings);
+ size_t count=sizeof reader_common_bindings/sizeof *reader_common_bindings;
+ bindings[count++]=(DexHostBinding){DEX_HOST_PROFILE|DEX_HOST_SEED,profile->framework,profile->map_field,"Ljava/util/concurrent/ConcurrentHashMap;","()=>hostTag('concurrentMap',{map:new Map()})"};
+ bindings[count++]=(DexHostBinding){DEX_HOST_PROFILE|DEX_HOST_VIRTUAL,profile->framework,"getClient","()" HTTP_CLIENT,"v=>{if(v!==sourceReceiver)throw Error('Unexpected source');return hostTag('client',{})}"};
+ bindings[count++]=(DexHostBinding){DEX_HOST_PROFILE|DEX_HOST_STATIC,profile->await_owner,profile->await_name,FRAMEWORK_AWAIT_SIG,FRAMEWORK_AWAIT};
+ if(profile->extra_count>16){snprintf(err,256,"Profile binding limit");return NULL;}
+ for(size_t i=0;i<profile->extra_count;i++)bindings[count++]=profile->extra[i];
+ KeiReader *r=calloc(1,sizeof(*r));if(!r){snprintf(err,256,"Reader allocation");return NULL;}r->newer=newer;r->text_pages=profile->text_pages;
  DexSuspendPoint point={0};
- DexAotOptions opts={.bindings=dark_bindings,.binding_count=sizeof dark_bindings/sizeof *dark_bindings,
+ DexAotOptions opts={.bindings=bindings,.binding_count=count,
   .suspend=&point,.stateless_receiver=1,.trusted_profile=1,.fuel=5000000,
   .properties=kei_chapter_properties,.property_count=KEI_CHAPTER_PROPERTY_COUNT,
-  .callbacks=dark_chapter_callbacks,.callback_count=sizeof dark_chapter_callbacks/sizeof *dark_chapter_callbacks,
-  .input_adapter=DARK_CHAPTER_INPUT};
+  .callbacks=profile->callbacks,.callback_count=profile->callback_count,
+  .input_adapter=READER_CHAPTER_INPUT};
+ opts.input_adapter=NULL;opts.callback_count=1;
+ if(dex_aot_compile_ex(apk->dex,apk->dex_size,apk->entry_class,"getPopularManga",
+    "(ILkotlin/coroutines/Continuation;)Ljava/lang/Object;",&opts,&r->catalogue,err))goto fail;
+ opts.input_adapter=READER_CHAPTER_INPUT;opts.callback_count=profile->callback_count;
  if(dex_aot_compile_ex(apk->dex,apk->dex_size,apk->entry_class,"getMangaUpdate",
     "(" SMANGA "Ljava/util/List;ZZLkotlin/coroutines/Continuation;)Ljava/lang/Object;",&opts,&r->chapter,err))goto fail;
- opts.callbacks=dark_page_callbacks;opts.callback_count=sizeof dark_page_callbacks/sizeof *dark_page_callbacks;
- opts.input_adapter=DARK_PAGE_INPUT;
+ opts.callback_count=1;
+ opts.input_adapter=READER_PAGE_INPUT;
  if(dex_aot_compile_ex(apk->dex,apk->dex_size,apk->entry_class,"getPageList",
     "(" CHAPTER "Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",&opts,&r->page,err))goto fail;
- opts.suspend=NULL;opts.input_adapter=DARK_IMAGE_INPUT;
+ opts.suspend=NULL;opts.input_adapter=READER_IMAGE_INPUT;
  if(dex_aot_compile_ex(apk->dex,apk->dex_size,apk->entry_class,"imageRequest",
     "(" CHAPTER_PAGE ")" HTTP_REQUEST,&opts,&r->image,err))goto fail;
  err[0]=0;return r;
 fail:kei_reader_close(r);return NULL;
 }
 static json_t *run(KeiReader *r,const char *fn,json_t *input,atomic_bool *cancel,const char *fixture,char err[256]){
- if(!r||!fn||!json_is_object(input)){snprintf(err,256,"Open a converted source first");return NULL;}
- char *raw=json_dumps(input,JSON_COMPACT|JSON_ENSURE_ASCII);
+ if(!r||!fn||!input){snprintf(err,256,"Open a converted source first");return NULL;}
+ char *raw=json_dumps(input,JSON_COMPACT|JSON_ENSURE_ASCII|JSON_ENCODE_ANY);
  json_t *quoted=raw?json_string(raw):NULL;free(raw);
  char *arg=quoted?json_dumps(quoted,JSON_ENCODE_ANY|JSON_ENSURE_ASCII):NULL;json_decref(quoted);
  if(!arg){snprintf(err,256,"Reader input allocation");return NULL;}
@@ -64,13 +81,20 @@ static json_t *run(KeiReader *r,const char *fn,json_t *input,atomic_bool *cancel
  if(!res)snprintf(err,256,"Invalid converted reader result");
  return res;
 }
+json_t *kei_reader_catalogue(KeiReader *r,atomic_bool *cancel,char err[256]){
+ if(!r)return NULL;
+ json_t *arg=json_integer(1);if(!arg){snprintf(err,256,"Catalogue argument allocation");return NULL;}
+ json_t *result=run(r,r->catalogue,arg,cancel,NULL,err);json_decref(arg);
+ if(!result)return NULL;
+ json_t *out=kei_catalog_validate(result,err);json_decref(result);return out;
+}
 static int text_ok(json_t *v,size_t cap,int empty){
  const char *s=json_string_value(v);
  if(!s||(!empty&&!*s)||json_string_length(v)>cap||strlen(s)!=json_string_length(v))return 0;
  return 1;
 }
 static json_t *list_impl(KeiReader *r,bool pages,json_t *input,atomic_bool *cancel,const char *fixture,char err[256]){
- if(!r){snprintf(err,256,"Open a converted source first");return NULL;}
+ if(!r||!json_is_object(input)){snprintf(err,256,"Open a converted source first");return NULL;}
  json_t *result=run(r,pages?r->page:r->chapter,input,cancel,fixture,err);
  if(!result)return NULL;
  json_t *value=json_object_get(result,"value"),*a=json_object_get(value,pages?"items":"chapters"),*out=NULL;
@@ -80,7 +104,7 @@ static json_t *list_impl(KeiReader *r,bool pages,json_t *input,atomic_bool *canc
   if(!json_is_object(x))goto invalid;
   if(pages){
    if(!text_ok(json_object_get(x,"url"),4096,1)||!text_ok(json_object_get(x,"imageUrl"),4096,0)||
-      !net_valid_url(str(x,"imageUrl"))||!json_is_integer(json_object_get(x,"index"))||
+      !(net_valid_url(str(x,"imageUrl"))||(r->text_pages&&kei_text_url_valid(str(x,"imageUrl"))))||!json_is_integer(json_object_get(x,"index"))||
       json_integer_value(json_object_get(x,"index"))!=(json_int_t)i)goto invalid;
    char name[48];snprintf(name,sizeof name,"Page %zu",i+1);
    if(json_object_set_new(x,"name",json_string(name)))goto invalid;
@@ -102,6 +126,13 @@ json_t *kei_reader_list_fixture(KeiReader *r,bool pages,json_t *input,const char
 #endif
 int kei_reader_image(KeiReader *r,json_t *page,atomic_bool *cancel,unsigned char **bytes,size_t *len,char err[256]){
  *bytes=NULL;*len=0;if(!r){snprintf(err,256,"Open a converted source first");return -1;}
+ /* The extension library uses a synthetic local URL for alt-text pages.
+  * Never send it to curl; all ordinary image URLs retain HTTPS validation. */
+ const char *image_url=str(page,"imageUrl");
+ if(r->text_pages&&kei_text_url_valid(image_url)){
+  if(cancel&&atomic_load(cancel)){snprintf(err,256,"Cancelled");return -1;}
+  return kei_text_page_png(image_url,bytes,len,err);
+ }
  json_t *q=run(r,r->image,page,cancel,NULL,err);if(!q)return -1;
  const char *url=str(q,"url"),*method=str(q,"method");json_t *h=json_object_get(q,"headers");
  Header headers[32];size_t n=0;int rc=-1;

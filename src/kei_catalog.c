@@ -23,18 +23,23 @@ static int valid_text(json_t *v,size_t max){
  const char *s=json_string_value(v);
  return s&&*s&&json_string_length(v)<=max&&strlen(s)==json_string_length(v);
 }
-json_t *kei_catalog_eval(const char *expression,atomic_bool *cancel,char err[256]){
- if(!expression){snprintf(err,256,"No catalogue expression");return NULL;}
- char *result=NULL;json_t *out=NULL;
- if(runtime_eval_pure(expression,strlen(expression),cancel,&result,err))return NULL;
- json_error_t je;json_t *r=json_loads(result,JSON_REJECT_DUPLICATES,&je);free(result);
+json_t *kei_catalog_validate(json_t *r,char err[256]){
+ json_t *out=NULL;
  json_t *page=json_object_get(r,"value"),*mangas=json_object_get(page,"mangas");
  if(!json_is_true(json_object_get(r,"done"))||!json_is_array(mangas)||
     json_array_size(mangas)>64||!json_is_boolean(json_object_get(page,"hasNextPage")))goto invalid;
  size_t i;json_t *m;
  json_array_foreach(mangas,i,m)if(!valid_text(json_object_get(m,"title"),512)||
     !valid_text(json_object_get(m,"url"),2048))goto invalid;
- out=json_incref(page);err[0]=0;json_decref(r);return out;
+ out=json_incref(page);err[0]=0;return out;
 invalid:
- json_decref(r);snprintf(err,256,"Unsupported or invalid converted catalogue");return NULL;
+ snprintf(err,256,"Unsupported or invalid converted catalogue");return NULL;
+}
+
+json_t *kei_catalog_eval(const char *expression,atomic_bool *cancel,char err[256]){
+ if(!expression){snprintf(err,256,"No catalogue expression");return NULL;}
+ char *result=NULL;json_t *out=NULL;
+ if(runtime_eval_pure(expression,strlen(expression),cancel,&result,err))return NULL;
+ json_error_t je;json_t *r=json_loads(result,JSON_REJECT_DUPLICATES,&je);free(result);
+ out=kei_catalog_validate(r,err);json_decref(r);return out;
 }

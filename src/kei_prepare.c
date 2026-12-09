@@ -43,7 +43,7 @@ json_t *kei_prepare_bytes_session(json_t *meta,const void *bytes,size_t len,bool
  for(unsigned i=0;i<4;i++){free(fn[i]);fn[i]=NULL;}
  if(cancelled(cancel)){snprintf(err,256,"Cancelled");goto done;}
  kei_catalog_compile(&apk,&cat_expr,cat_error);
- if(reader&&cat_expr&&!cancelled(cancel))session=kei_reader_compile(&apk,hex,newer,reader_error);
+ if(reader&&!cancelled(cancel))session=kei_reader_compile(&apk,hex,newer,reader_error);
  free(apk.dex);apk.dex=NULL;apk.dex_size=0;
  if(runtime_eval_pure(js,n,cancel,&result,err))goto done;
  json_error_t je;values=json_loads(result,JSON_REJECT_DUPLICATES,&je);
@@ -54,7 +54,9 @@ json_t *kei_prepare_bytes_session(json_t *meta,const void *bytes,size_t len,bool
   snprintf(err,256,"Converted getters do not match registry metadata");goto done;
  }
  free(result);result=NULL;
- if(cat_expr)catalogue=kei_catalog_eval(cat_expr,cancel,cat_error);
+ if(session)catalogue=kei_reader_catalogue(session,cancel,cat_error);
+ if(!catalogue&&session){snprintf(reader_error,sizeof reader_error,"Catalogue: %.230s",cat_error);kei_reader_close(session);session=NULL;}
+ if(!catalogue&&cat_expr)catalogue=kei_catalog_eval(cat_expr,cancel,cat_error);
  free(cat_expr);cat_expr=NULL;
  if(cancelled(cancel)){snprintf(err,256,"Cancelled");goto done;}
  if(!catalogue){kei_reader_close(session);session=NULL;}

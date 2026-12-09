@@ -334,9 +334,10 @@ Physical N3DS verification (2026-12-09):
 
 The Keiyoushi browser keeps the validated index in memory and shows safe
 extensions by default. Y opens a separate content confirmation screen;
-A explicitly enables mixed and NSFW entries for the current app session,
+A explicitly enables mixed and NSFW entries until disabled,
 B cancels, and Y disables the preference again. Entries have [Mix] or
-[18+] labels. Restarting the app resets the preference to safe-only.
+[18+] labels. The opt-in is persisted on SD; absent or invalid records
+select safe-only. A failed preference write is reported to the user.
 X remains the independent name/language filter. No change to APK
 authentication, trusted URL validation, or reader compatibility.
 
@@ -350,3 +351,33 @@ Host index regression: the retained upstream fixture has 1,726 valid
 entries (627 safe, 609 mixed, 490 NSFW). Both parser modes reject truncated
 gzip, unknown/missing warnings and untrusted download URLs. The reader
 CIA cross-build passed.
+
+## Shared authenticated reader profiles (2026-12-09)
+
+The reader now selects a reviewed ABI profile by matching the original APK
+and DEX digests, package, manifest entry and version. All conversion remains
+native; common framework adapters are shared rather than duplicating scraper
+implementations. Profiles seed only reviewed constructor/framework state.
+The catalogue can use the same validated network adapters as the reader.
+Callback compilation follows allocations instead of compiling unrelated
+callbacks eagerly. Jsoup positional and absolute-attribute semantics,
+collection methods, boxing, string operations and date/URI adapters were
+expanded. Swords Comic's text-interceptor pages are rendered locally, with
+bounded decoding and a public-domain 8x8 bitmap font; no HTTP request is
+made to the synthetic text-interceptor URL.
+
+Live production-path compatibility results on DroidDeck:
+- Dark Legacy Comics: 1000 chapters, 1008x2863 decoded image; previously
+  verified on physical New 3DS.
+- Existential Comics: 684 chapters, 1000x1500 decoded image.
+- Swords Comic: 1167 chapters, two pages (comic and local text), both
+  decoded; comic image 1440x1800.
+
+Reproduce using scripts/test-kei-compat.sh PACKAGE ORIGINAL_APK, with the
+host dependency environment documented above. A batch of 24 safe sources
+was screened, not all successfully converted. Only three are verified
+end-to-end. Factory sources, initialized settings and source state, more
+serialization/coroutine patterns and other DEX instructions remain open.
+The target of twenty verified extensions has not been reached. The reviewed
+profiles remain pinned to the tested versions; updates require review.
+Existing Java/Kotlin, signature, catalogue and live reader regressions pass.
