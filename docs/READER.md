@@ -72,3 +72,17 @@ Hardware verification, 2026-12-09:
   opening the same chapter again. Host live signed-APK regression
   continued to pass: 1,000 chapters, original image request and
   decoded 1008x2863 image.
+
+## Sideways reading
+
+At 90 and 270 degrees, fit-to-width uses the physical 240-pixel screen
+axis instead of the 400-logical-pixel horizontal axis. Both ordinary and
+800-sample modes retain the page's aspect ratio. New pages, rotation and
+fit changes start at the original page top, with the perpendicular axis
+centred when zoomed. Zoom steps are 25 percent and preserve the viewport
+centre where bounds permit. Wide-mode switches preserve the logical pan
+position, and pan speeds are normalized to logical screen pixels.
+
+The viewport tests cover both sideways orientations, original top/bottom
+pixel mapping, wide geometry, full-page fit, zoom and touch scrolling.
+Host normal and UBSan tests pass; the CIA cross-build succeeds.

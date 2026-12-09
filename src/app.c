@@ -121,7 +121,7 @@ static void open_page(unsigned index,bool background){
 static void show_image(MangaImage *image,unsigned index){
  reader_gpu_reset();manga_image_free(&current);current=*image;memset(image,0,sizeof *image);
  readerPage=index;screen=READING;
- view.pan_x=view.pan_y=0;prefetchAttempted=false;note("");
+ manga_view_start(&current,&view,wide?800:400);prefetchAttempted=false;note("");
  if(*chapterKey&&reader_progress_save(PROGRESS_DIR,chapterKey,json_array_size(items(pages)),index))logline("Reading progress save failed");
 }
 static void turn_page(unsigned index){
@@ -175,7 +175,7 @@ static void draw_menu(void){
   if(json_object_get(keiResult,"cacheWarning"))puts("Diagnostic cache not saved.");
   puts("B: back");
  }else if(screen==READING){
-  printf("Page %u/%u %s %u%% %s\n",readerPage+1,(unsigned)json_array_size(items(pages)),view.fit_width?"Width":"Page",view.zoom,gpuActive?"GPU":"CPU");
+  printf("Page %u/%u %s %u%% %s\n",readerPage+1,(unsigned)json_array_size(items(pages)),view.fit_width?((view.rotate&1)?"Side":"Width"):"Page",view.zoom,gpuActive?"GPU":"CPU");
   printf("\x1b[24;0H%s  L/R: page X/Y: zoom\nA: rotate SELECT: wide\nZL: fit ZR: direction B: back",rtl?"RTL":"LTR");
  }else{
   unsigned n=count(),start=selected>9?selected-9:0;
@@ -262,18 +262,18 @@ static void input(u32 down,u32 held){
   unsigned n=json_array_size(items(pages));
   if((down&(rtl?KEY_L:KEY_R))&&readerPage+1<n){turn_page(readerPage+1);return;}
   if((down&(rtl?KEY_R:KEY_L))&&readerPage){turn_page(readerPage-1);return;}
-  if((down&KEY_ZL)||((held&KEY_X)&&(down&KEY_Y))){view.fit_width=!view.fit_width;view.zoom=100;view.pan_x=view.pan_y=0;dirty=true;return;}
+  if((down&KEY_ZL)||((held&KEY_X)&&(down&KEY_Y))){view.fit_width=!view.fit_width;view.zoom=100;manga_view_start(&current,&view,wide?800:400);dirty=true;return;}
   if((down&KEY_ZR)||((held&KEY_A)&&(down&KEY_Y))){rtl=!rtl;dirty=true;return;}
   if(held&KEY_TOUCH){touchPosition t;hidTouchRead(&t);manga_view_touch(&current,&view,wide?800:400,t.px,t.py);dirty=true;}
   circlePosition cp;hidCircleRead(&cp);
-  if(abs(cp.dx)>18){view.pan_x+=cp.dx/12;dirty=true;}
+  if(abs(cp.dx)>18){view.pan_x+=(cp.dx/12)*(wide?2:1);dirty=true;}
   if(abs(cp.dy)>18){view.pan_y-=cp.dy/12;dirty=true;}
-  if(down&KEY_X){if(view.zoom<800)view.zoom+=50;dirty=true;}
-  if(down&KEY_Y){if(view.zoom>100)view.zoom-=50;dirty=true;}
-  if(down&KEY_A){view.rotate=(view.rotate+1)%4;view.pan_x=view.pan_y=0;dirty=true;}
-  if((down&KEY_SELECT)&&wideAllowed){wide=!wide;gfxSetWide(wide);dirty=true;}
+  if(down&KEY_X){manga_view_zoom(&current,&view,wide?800:400,view.zoom+25);dirty=true;}
+  if(down&KEY_Y){manga_view_zoom(&current,&view,wide?800:400,view.zoom>100?view.zoom-25:100);dirty=true;}
+  if(down&KEY_A){view.rotate=(view.rotate+1)%4;manga_view_start(&current,&view,wide?800:400);dirty=true;}
+  if((down&KEY_SELECT)&&wideAllowed){wide=!wide;view.pan_x=wide?view.pan_x*2:view.pan_x/2;gfxSetWide(wide);dirty=true;}
   if(held&KEY_UP){view.pan_y-=8;dirty=true;}if(held&KEY_DOWN){view.pan_y+=8;dirty=true;}
-  if(held&KEY_LEFT){view.pan_x-=8;dirty=true;}if(held&KEY_RIGHT){view.pan_x+=8;dirty=true;}
+  if(held&KEY_LEFT){view.pan_x-=wide?16:8;dirty=true;}if(held&KEY_RIGHT){view.pan_x+=wide?16:8;dirty=true;}
   return;
  }
  unsigned n=count();

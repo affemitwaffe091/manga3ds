@@ -9,11 +9,39 @@ int manga_view_layout(const MangaImage *im,MangaView *v,unsigned w,unsigned h,in
  if(v->zoom<100)v->zoom=100;if(v->zoom>800)v->zoom=800;
  unsigned sw=(v->rotate&1)?im->h:im->w,sh=(v->rotate&1)?im->w:im->h;
  unsigned dw,dh,aspect=(wide&&w==800)?2:1,logical_w=w/aspect;
- if(v->fit_width||(uint64_t)logical_w*sh<=(uint64_t)h*sw){dw=logical_w;dh=(unsigned)((uint64_t)logical_w*sh/sw);}else{dh=h;dw=(unsigned)((uint64_t)h*sw/sh);}
+ /* Fit to the page's reading width, not the LCD's physical long
+  * axis. With the console held sideways, the 240-pixel LCD axis
+  * is the reader's width; scrolling then follows the long axis. */
+ if(v->fit_width&&(v->rotate&1)){dh=h;dw=(unsigned)((uint64_t)h*sw/sh);}
+ else if(v->fit_width||(uint64_t)logical_w*sh<=(uint64_t)h*sw){dw=logical_w;dh=(unsigned)((uint64_t)logical_w*sh/sw);}else{dh=h;dw=(unsigned)((uint64_t)h*sw/sh);}
  if(!dw)dw=1;if(!dh)dh=1;dw=dw*v->zoom/100*aspect;dh=dh*v->zoom/100;
  int mx=dw>w?(int)(dw-w):0,my=dh>h?(int)(dh-h):0;
  v->pan_x=clamp(v->pan_x,0,mx);v->pan_y=clamp(v->pan_y,0,my);
  *out=(MangaLayout){dw>w?-v->pan_x:(int)(w-dw)/2,dh>h?-v->pan_y:(int)(h-dh)/2,dw,dh,sw,sh};return 0;
+}
+void manga_view_start(const MangaImage *im,MangaView *v,unsigned top_width){
+ MangaLayout l;
+ v->pan_x=v->pan_y=0;
+ if(manga_view_layout(im,v,top_width,240,1,&l))return;
+ int mx=l.w>top_width?(int)(l.w-top_width):0,my=l.h>240?(int)(l.h-240):0;
+ /* Begin at the original page top, not its bottom after rotation. */
+ switch(v->rotate){
+  case 1:v->pan_x=mx;v->pan_y=my/2;break;
+  case 2:v->pan_x=mx/2;v->pan_y=my;break;
+  case 3:v->pan_y=my/2;break;
+  default:v->pan_x=mx/2;break;
+ }
+}
+void manga_view_zoom(const MangaImage *im,MangaView *v,unsigned top_width,unsigned zoom){
+ MangaLayout old,next;
+ if(manga_view_layout(im,v,top_width,240,1,&old))return;
+ v->zoom=zoom;
+ if(manga_view_layout(im,v,top_width,240,1,&next))return;
+ /* Preserve the source point at the centre of the visible screen. */
+ int64_t x=((int64_t)top_width/2-old.x)*next.w/old.w;
+ int64_t y=((int64_t)120-old.y)*next.h/old.h;
+ v->pan_x=(int)(x-top_width/2);v->pan_y=(int)(y-120);
+ manga_view_layout(im,v,top_width,240,1,&next);
 }
 static const uint8_t *pixel(const MangaImage *im,unsigned rot,unsigned sx,unsigned sy){
  unsigned ix,iy;
