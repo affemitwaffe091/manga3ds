@@ -206,3 +206,93 @@ int runtime_eval_aot_fixture(const char *source,size_t len,const char *fixture,c
  return eval_aot_network(source,len,true,NULL,fixture,json,err);
 }
 #endif
+
+#define AOT_SLOTS 4
+struct AotRuntime { Runtime r; JSValue functions[AOT_SLOTS]; const char *sources[AOT_SLOTS]; };
+static void aot_perf(const char *phase,unsigned slot,uint64_t start){
+#ifdef __3DS__
+ FILE *f=fopen("sdmc:/3ds/manga3ds/aot-perf.log","a");
+ if(f){fprintf(f,"%s slot=%u ms=%llu\n",phase,slot,(unsigned long long)(net_now()-start));fclose(f);}
+#else
+ (void)phase;(void)slot;(void)start;
+#endif
+}
+void runtime_aot_close(AotRuntime *s){
+ if(!s)return;
+ if(s->r.ctx){
+  for(unsigned i=0;i<AOT_SLOTS;i++)JS_FreeValue(s->r.ctx,s->functions[i]);
+  JS_FreeContext(s->r.ctx);
+ }
+ if(s->r.rt)JS_FreeRuntime(s->r.rt);
+ free(s);
+}
+static void aot_begin(Runtime *r,atomic_bool *cancel,CURL **connection){
+ atomic_store(&r->cancel,false);r->external_cancel=cancel;
+ r->deadline=net_now()+180000;
+ r->net=(NetBudget){cancel?cancel:&r->cancel,r->deadline,0,0,connection};
+}
+static AotRuntime *aot_open(bool newer,CURL **connection,atomic_bool *cancel,char err[256]){
+ uint64_t start=net_now();
+ AotRuntime *s=calloc(1,sizeof *s);
+ if(!s){snprintf(err,256,"AOT allocation");return NULL;}
+ for(unsigned i=0;i<AOT_SLOTS;i++)s->functions[i]=JS_UNDEFINED;
+ Runtime *r=&s->r;atomic_init(&r->cancel,false);aot_begin(r,cancel,connection);
+ r->rt=JS_NewRuntime2(&allocs,NULL);
+ if(!r->rt){snprintf(err,256,"AOT runtime allocation");goto fail;}
+ JS_SetMemoryLimit(r->rt,(newer?48:12)*1024*1024);JS_SetMaxStackSize(r->rt,192*1024);
+ JS_SetInterruptHandler(r->rt,interrupted,r);
+ r->ctx=JS_NewContext(r->rt);if(!r->ctx){snprintf(err,256,"AOT context allocation");goto fail;}
+ JSContext *c=r->ctx;JS_SetContextOpaque(c,r);
+ JSValue g=JS_GetGlobalObject(c);
+ JS_SetPropertyStr(c,g,"__nativeURL",JS_NewCFunction(c,manga_url,"__nativeURL",4));
+ JS_SetPropertyStr(c,g,"__decode",JS_NewCFunction(c,native_decode,"__decode",1));
+ JS_SetPropertyStr(c,g,"__encode",JS_NewCFunction(c,native_encode,"__encode",1));
+ JS_SetPropertyStr(c,g,"__nativeFetch",JS_NewCFunction(c,native_fetch,"__nativeFetch",4));
+ JS_FreeValue(c,g);
+ const char *bridge="globalThis.__aotFetch=(url,headers)=>{"
+   "const r=__nativeFetch(url,'GET',headers,undefined);"
+   "if(!r||!Number.isInteger(r.status)||typeof r.url!=='string')throw Error('Missing HTTP response');"
+   "return {status:r.status,url:r.url,text:__decode(r.body)};};";
+ if(eval(c,polyfills,polyfills_len,"polyfills.js",err)||eval(c,dependencies,dependencies_len,"deps.js",err)||
+    eval(c,nativeurl,nativeurl_len,"native-url.js",err)||eval(c,bridge,strlen(bridge),"aot-network.js",err))goto fail;
+ aot_perf("runtime-init",0,start);return s;
+fail:runtime_aot_close(s);return NULL;
+}
+int runtime_aot_call(AotRuntime **session,unsigned slot,const char *function,const char *input,
+    bool newer,CURL **connection,atomic_bool *cancel,char **json,char err[256]){
+ *json=NULL;
+ if(!session||slot>=AOT_SLOTS||!function||!input||strlen(function)>1024*1024||strlen(input)>2*1024*1024){
+  snprintf(err,256,"AOT function/input limit");return -1;
+ }
+ if(cancel&&atomic_load(cancel)){snprintf(err,256,"Cancelled");return -1;}
+ if(!*session)*session=aot_open(newer,connection,cancel,err);
+ AotRuntime *s=*session;if(!s)return -1;
+ Runtime *r=&s->r;JSContext *c=r->ctx;aot_begin(r,cancel,connection);
+ if(s->sources[slot]!=function){
+  uint64_t start=net_now();
+  JSValue fn=JS_Eval(c,function,strlen(function),"aot-method.js",JS_EVAL_TYPE_GLOBAL);
+  if(JS_IsException(fn)){exception(c,err);goto fail;}
+  if(!JS_IsFunction(c,fn)){JS_FreeValue(c,fn);snprintf(err,256,"AOT method is not a function");goto fail;}
+  JS_FreeValue(c,s->functions[slot]);s->functions[slot]=fn;s->sources[slot]=function;
+  aot_perf("method-parse",slot,start);
+ }
+ uint64_t start=net_now();
+ JSValue arg=JS_ParseJSON(c,input,strlen(input),"aot-input.json");
+ if(JS_IsException(arg)){exception(c,err);goto fail;}
+ JSValue result=JS_Call(c,s->functions[slot],JS_UNDEFINED,1,&arg);JS_FreeValue(c,arg);
+ if(JS_IsException(result)){exception(c,err);goto fail;}
+ JSValue v=JS_JSONStringify(c,result,JS_UNDEFINED,JS_UNDEFINED);JS_FreeValue(c,result);
+ if(JS_IsException(v)){exception(c,err);goto fail;}
+ if(!JS_IsString(v)){JS_FreeValue(c,v);snprintf(err,256,"AOT result must be JSON string");goto fail;}
+ size_t n;const char *str=JS_ToCStringLen(c,&n,v);
+ if(str&&n<=2*1024*1024){*json=malloc(n+1);if(*json){memcpy(*json,str,n);(*json)[n]=0;}}
+ if(str)JS_FreeCString(c,str);JS_FreeValue(c,v);
+ if(!*json){snprintf(err,256,"AOT result size or allocation");goto fail;}
+ if(interrupted(c,r)){free(*json);*json=NULL;snprintf(err,256,"Cancelled or expired");goto fail;}
+ /* Method-local object cycles and DOMs must not accumulate between pages. */
+ JS_RunGC(r->rt);aot_perf("method-call",slot,start);
+ r->external_cancel=NULL;r->net=(NetBudget){0};err[0]=0;return 0;
+fail:
+ /* An interrupted or failed operation cannot poison the next call. */
+ runtime_aot_close(s);*session=NULL;return -1;
+}

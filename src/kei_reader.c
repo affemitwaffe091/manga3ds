@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-struct KeiReader{char *catalogue,*chapter,*page,*image;bool newer,text_pages,one_based_pages;};
+struct KeiReader{char *catalogue,*chapter,*page,*image;bool newer,text_pages,one_based_pages;AotRuntime *runtime;CURL *connection;};
 static const char *str(json_t *j,const char *key){return json_string_value(json_object_get(j,key));}
 static int hash_matches(const void *p,size_t n,const char *expected){
  const mbedtls_md_info_t *md=mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
@@ -44,7 +44,7 @@ static const FactoryCatalogueProfile *factory_profile(const apk_extension *apk,c
 bool kei_factory_catalogue_available(const apk_extension *apk,const char *hex){
  return factory_profile(apk,hex)!=NULL;
 }
-void kei_reader_close(KeiReader *r){if(r){free(r->catalogue);free(r->chapter);free(r->page);free(r->image);free(r);}}
+void kei_reader_close(KeiReader *r){if(r){runtime_aot_close(r->runtime);if(r->connection)curl_easy_cleanup(r->connection);free(r->catalogue);free(r->chapter);free(r->page);free(r->image);free(r);}}
 KeiReader *kei_reader_compile(const apk_extension *apk,const char *archive_hash,bool newer,char err[256]){
  if(!newer){snprintf(err,256,"Converted reading requires a New 3DS for now");return NULL;}
  const KeiReaderProfile *profile=NULL;
@@ -89,22 +89,26 @@ fail:kei_reader_close(r);return NULL;
 static json_t *run(KeiReader *r,const char *fn,json_t *input,atomic_bool *cancel,const char *fixture,char err[256]){
  if(!r||!fn||!input){snprintf(err,256,"Open a converted source first");return NULL;}
  char *raw=json_dumps(input,JSON_COMPACT|JSON_ENSURE_ASCII|JSON_ENCODE_ANY);
- json_t *quoted=raw?json_string(raw):NULL;free(raw);
- char *arg=quoted?json_dumps(quoted,JSON_ENCODE_ANY|JSON_ENSURE_ASCII):NULL;json_decref(quoted);
- if(!arg){snprintf(err,256,"Reader input allocation");return NULL;}
- size_t cap=strlen(fn)+strlen(arg)+80;char *expr=malloc(cap);
- if(!expr||cap>1024*1024){free(expr);free(arg);snprintf(err,256,"Reader expression limit");return NULL;}
- int n=snprintf(expr,cap,"JSON.stringify((%s)(JSON.parse(%s)))",fn,arg);free(arg);
- if(n<0||(size_t)n>=cap){free(expr);snprintf(err,256,"Reader expression limit");return NULL;}
- char *out=NULL;int rc;
+ if(!raw){snprintf(err,256,"Reader input allocation");return NULL;}
+ char *out=NULL;int rc=-1;
 #ifndef __3DS__
- if(fixture)rc=runtime_eval_aot_fixture(expr,n,fixture,&out,err);
- else
+ if(fixture){
+  json_t *quoted=json_string(raw);
+  char *arg=quoted?json_dumps(quoted,JSON_ENCODE_ANY|JSON_ENSURE_ASCII):NULL;json_decref(quoted);
+  size_t cap=arg?strlen(fn)+strlen(arg)+80:0;char *expr=cap&&cap<=1024*1024?malloc(cap):NULL;
+  if(expr){int n=snprintf(expr,cap,"JSON.stringify((%s)(JSON.parse(%s)))",fn,arg);
+   if(n>=0&&(size_t)n<cap)rc=runtime_eval_aot_fixture(expr,n,fixture,&out,err);
+  }else snprintf(err,256,"Reader fixture expression limit");
+  free(expr);free(arg);
+ }else
 #else
  (void)fixture;
 #endif
- rc=runtime_eval_aot(expr,n,r->newer,cancel,&out,err);
- free(expr);if(rc){free(out);return NULL;}
+ {
+  unsigned slot=fn==r->catalogue?0:fn==r->chapter?1:fn==r->page?2:3;
+  rc=runtime_aot_call(&r->runtime,slot,fn,raw,r->newer,&r->connection,cancel,&out,err);
+ }
+ free(raw);if(rc){free(out);return NULL;}
  json_error_t je;json_t *res=json_loads(out,JSON_REJECT_DUPLICATES,&je);free(out);
  if(!res)snprintf(err,256,"Invalid converted reader result");
  return res;
@@ -229,7 +233,7 @@ int kei_reader_image(KeiReader *r,json_t *page,atomic_bool *cancel,unsigned char
   if(!s||!net_header_valid(k,s))goto invalid;
   headers[n++]=(Header){(char*)k,(char*)s};
  }
- NetBudget budget={cancel,net_now()+75000,0,0};Response res={0};char detail[160];
+ NetBudget budget={cancel,net_now()+75000,0,0,&r->connection};Response res={0};char detail[160];
  if(net_request(&budget,url,"GET",NULL,0,headers,n,&res,detail)){snprintf(err,256,"%s",detail);goto done;}
  if(res.status!=200||!res.len){snprintf(err,256,"Image HTTP %ld",res.status);net_free(&res);goto done;}
  *bytes=res.data;*len=res.len;res.data=NULL;net_free(&res);rc=0;goto done;

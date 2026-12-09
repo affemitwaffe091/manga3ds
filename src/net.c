@@ -100,7 +100,12 @@ int net_request(NetBudget *b,const char *url,const char *method,const unsigned c
  char *current=strdup(url);if(!current)return -1;int rc=-1;bool send_headers=true;
  for(unsigned hop=0;hop<=5;hop++){
   if(stopped(b)||b->requests>=24||b->bytes>=TOTAL){snprintf(err,160,"request budget exceeded");break;}b->requests++;
-  CURL *c=curl_easy_init();struct curl_slist *list=NULL;if(!c){snprintf(err,160,"curl init failed");break;}
+  CURL *c=b->reuse?*b->reuse:NULL;struct curl_slist *list=NULL;
+  if(!c){c=curl_easy_init();if(b->reuse)*b->reuse=c;}
+  if(!c){snprintf(err,160,"curl init failed");break;}
+  /* Reset request-specific options, while retaining this source's
+   * bounded connection/DNS/TLS-session cache. No cookie engine. */
+  curl_easy_reset(c);curl_easy_setopt(c,CURLOPT_MAXCONNECTS,4L);
   if(send_headers)for(size_t i=0;i<count;i++){
    if(!strcasecmp(h[i].key,"accept-encoding"))continue;
    char line[4230];snprintf(line,sizeof(line),"%s: %s",h[i].key,h[i].value);struct curl_slist *next=curl_slist_append(list,line);if(!next){snprintf(err,160,"header allocation");goto cleanup;}list=next;
@@ -133,11 +138,11 @@ int net_request(NetBudget *b,const char *url,const char *method,const unsigned c
    if(!same_origin(current,redirect)){send_headers=false;if(!strcmp(method,"POST")&&(out->status==307||out->status==308)){snprintf(err,160,"cross-origin POST redirect");goto cleanup;}}
    if(out->status==303||((out->status==301||out->status==302)&&!strcmp(method,"POST"))){method="GET";body=NULL;bodylen=0;}
    char *next=strdup(redirect);if(!next)goto cleanup;
-   curl_slist_free_all(list);curl_easy_cleanup(c);net_free(out);free(current);current=next;continue;
+   curl_easy_reset(c);curl_slist_free_all(list);if(!b->reuse)curl_easy_cleanup(c);net_free(out);free(current);current=next;continue;
   }
   out->url=strdup(current);if(!out->url){snprintf(err,160,"allocation");goto cleanup;}
   rc=0;
- cleanup:curl_slist_free_all(list);curl_easy_cleanup(c);break;
+ cleanup:curl_easy_reset(c);curl_slist_free_all(list);if(!b->reuse)curl_easy_cleanup(c);break;
  }
  free(current);if(rc)net_free(out);return rc;
 }

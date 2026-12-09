@@ -89,3 +89,9 @@ reader-progress-test:
 	mkdir -p build
 	$(CC) -std=gnu11 -O2 $(HOST_MBEDTLS_CFLAGS) -o build/reader-progress-test tests/reader-progress-test.c src/reader_progress.c $(if $(HOST_MBEDTLS_LIBS),$(HOST_MBEDTLS_LIBS),-lmbedcrypto)
 	build/reader-progress-test
+
+.PHONY: aot-reuse-test
+aot-reuse-test: build/aot-reuse-test
+	build/aot-reuse-test
+build/aot-reuse-test: tests/aot-reuse-test.c src/runtime.c src/urlhost.c src/net.c $(QJS_SRC) build/embedded.h $(wildcard src/*.h) | check-engine
+	$(CC) $(COMMON) -UNDEBUG -o $@ $(filter %.c,$^) -lcurl -lm -pthread

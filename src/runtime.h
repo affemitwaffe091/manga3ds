@@ -16,6 +16,12 @@ int runtime_eval_pure(const char *source,size_t len,atomic_bool *cancel,char **j
 /* Isolated AOT execution with bounded native HTTPS and HTML/URL adapters.
  * Source must be freshly generated from an authenticated APK. */
 int runtime_eval_aot(const char *source,size_t len,bool newer,atomic_bool *cancel,char **json,char err[256]);
+/* Worker-owned reusable AOT runtime. Each compiled function creates fresh
+ * DEX receiver/static state on invocation. Slots belong to one APK variant. */
+typedef struct AotRuntime AotRuntime;
+int runtime_aot_call(AotRuntime **session,unsigned slot,const char *function,
+    const char *input,bool newer,CURL **connection,atomic_bool *cancel,char **json,char err[256]);
+void runtime_aot_close(AotRuntime *session);
 #ifndef __3DS__
 int runtime_eval_aot_fixture(const char *source,size_t len,const char *fixture,char **json,char err[256]);
 #endif

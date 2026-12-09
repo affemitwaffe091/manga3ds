@@ -10,6 +10,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #define ABI_VERSION 4
+struct KeiPreparedFactory {apk_extension apk;char hex[65];json_t *meta;size_t count;};
+void kei_prepared_factory_close(KeiPreparedFactory *p){
+ if(p){apk_extension_close(&p->apk);json_decref(p->meta);free(p);}
+}
 static const char *str(json_t *e,const char *k){return json_string_value(json_object_get(e,k));}
 static int cancelled(atomic_bool *c){return c&&atomic_load(c);}
 /* Metadata-only support for simple authenticated multilingual factories.
@@ -65,7 +69,9 @@ variant_done:
  if(!out)snprintf(err,256,"Factory record allocation");else err[0]=0;
 done:json_decref(sources);return out;
 }
-json_t *kei_prepare_bytes_session(json_t *meta,const void *bytes,size_t len,bool newer,KeiReader **reader,atomic_bool *cancel,char err[256]){
+static json_t *prepare_bytes_retain(json_t *meta,const void *bytes,size_t len,bool newer,KeiReader **reader,
+    KeiPreparedFactory **prepared,atomic_bool *cancel,char err[256]){
+ if(prepared)*prepared=NULL;
  if(reader)*reader=NULL;KeiReader *session=NULL;char reader_error[256]={0};
  apk_extension apk={0};char *fn[4]={0},*js=NULL,*result=NULL,*cat_expr=NULL;json_t *values=NULL,*out=NULL,*catalogue=NULL;
  char cat_error[256]={0};
@@ -85,7 +91,16 @@ json_t *kei_prepare_bytes_session(json_t *meta,const void *bytes,size_t len,bool
   if(!variants){snprintf(err,256,"Factory allocation");goto done;}
   int is_factory=!dex_aot_factory_variants(apk.dex,apk.dex_size,apk.entry_class,variants,&count,detail);
   free(variants);
-  if(is_factory){out=prepare_factory(&apk,hex,meta,count,cancel,err);goto done;}
+  if(is_factory){
+   out=prepare_factory(&apk,hex,meta,count,cancel,err);
+   if(out&&prepared&&newer&&kei_factory_catalogue_available(&apk,hex)){
+    KeiPreparedFactory *p=calloc(1,sizeof *p);
+    if(p){p->meta=json_deep_copy(meta);if(p->meta){
+     p->apk=apk;apk=(apk_extension){0};memcpy(p->hex,hex,sizeof hex);p->count=count;*prepared=p;
+    }else free(p);}
+   }
+   goto done;
+  }
  }
  size_t cap=200;
  for(unsigned i=0;i<4;i++){
@@ -137,12 +152,34 @@ json_t *kei_prepare_bytes_session(json_t *meta,const void *bytes,size_t len,bool
  if(out&&reader){*reader=session;session=NULL;}
 done:kei_reader_close(session);json_decref(catalogue);json_decref(values);free(cat_expr);free(js);free(result);for(unsigned i=0;i<4;i++)free(fn[i]);apk_extension_close(&apk);return out;
 }
+json_t *kei_prepare_bytes_session(json_t *meta,const void *bytes,size_t len,bool newer,KeiReader **reader,atomic_bool *cancel,char err[256]){
+ return prepare_bytes_retain(meta,bytes,len,newer,reader,NULL,cancel,err);
+}
+static json_t *factory_open(const apk_extension *apk,const char *hex,size_t variant,bool newer,
+    KeiReader **reader,atomic_bool *cancel,char err[256]){
+ KeiReader *session=kei_factory_reader_compile(apk,hex,variant,newer,cancel,err);
+ if(!session)return NULL;
+ json_t *out=kei_reader_catalogue(session,cancel,err);
+ if(out&&json_object_set_new(out,"readerSupported",json_boolean(kei_reader_ready(session)))){
+  json_decref(out);out=NULL;snprintf(err,256,"Catalogue allocation");
+ }
+ if(out&&reader){*reader=session;session=NULL;}
+ kei_reader_close(session);return out;
+}
+json_t *kei_prepare_factory_open(KeiPreparedFactory *p,json_t *meta,size_t variant,bool newer,
+    KeiReader **reader,atomic_bool *cancel,char err[256]){
+ if(reader)*reader=NULL;
+ if(!p||!json_equal(p->meta,meta))
+  return kei_prepare_factory_catalogue(meta,variant,newer,reader,cancel,err);
+ if(!newer||variant>=p->count||cancelled(cancel)){snprintf(err,256,"Invalid/cancelled factory selection");return NULL;}
+ return factory_open(&p->apk,p->hex,variant,newer,reader,cancel,err);
+}
 /* Reauthenticate on explicit language selection. Do not execute cached JS
  * or accept a class/selector supplied by the UI or the remote registry. */
 json_t *kei_prepare_factory_catalogue_bytes(json_t *meta,const void *bytes,size_t len,size_t variant,
     bool newer,KeiReader **reader,atomic_bool *cancel,char err[256]){
  if(reader)*reader=NULL;
- apk_extension apk={0};json_t *record=NULL,*out=NULL;KeiReader *session=NULL;
+ apk_extension apk={0};json_t *record=NULL,*out=NULL;
  if(!kei_entry_valid(meta)||!newer||cancelled(cancel)){
   snprintf(err,256,"Invalid/cancelled factory catalogue request");return NULL;
  }
@@ -158,14 +195,8 @@ json_t *kei_prepare_factory_catalogue_bytes(json_t *meta,const void *bytes,size_
  if(!count||variant>=count){snprintf(err,256,"Invalid factory source selection");goto done;}
  record=prepare_factory(&apk,hex,meta,count,cancel,err);
  if(!record)goto done;
- session=kei_factory_reader_compile(&apk,hex,variant,newer,cancel,err);
- if(!session)goto done;
- out=kei_reader_catalogue(session,cancel,err);
- if(out&&json_object_set_new(out,"readerSupported",json_boolean(kei_reader_ready(session)))){
-  json_decref(out);out=NULL;snprintf(err,256,"Catalogue allocation");
- }
- if(out&&reader){*reader=session;session=NULL;}
-done:kei_reader_close(session);json_decref(record);apk_extension_close(&apk);return out;
+ out=factory_open(&apk,hex,variant,newer,reader,cancel,err);
+done:json_decref(record);apk_extension_close(&apk);return out;
 }
 json_t *kei_prepare_factory_catalogue(json_t *meta,size_t variant,bool newer,KeiReader **reader,atomic_bool *cancel,char err[256]){
  if(reader)*reader=NULL;
@@ -190,21 +221,26 @@ static int save(const char *dir,json_t *meta,json_t *record,char err[256]){
  if(f){int ok=json_dumpf(record,f,JSON_COMPACT)==0&&fflush(f)==0;int closed=fclose(f);if(ok&&!closed&&!rename(tmp,path))rc=0;}
  if(rc){unlink(tmp);snprintf(err,256,"Cannot save AOT probe cache");}return rc;
 }
-json_t *kei_prepare_session(json_t *meta,const char *dir,bool newer,KeiReader **reader,atomic_bool *cancel,char err[256]){
+json_t *kei_prepare_session_retain(json_t *meta,const char *dir,bool newer,KeiReader **reader,
+    KeiPreparedFactory **prepared,atomic_bool *cancel,char err[256]){
+ if(prepared)*prepared=NULL;
  if(reader)*reader=NULL;
  if(!kei_entry_valid(meta)){snprintf(err,256,"Invalid Keiyoushi metadata");return NULL;}
  NetBudget budget={cancel,net_now()+30000,0,0};Response r={0};char msg[160];
  if(net_request(&budget,str(meta,"apk"),"GET",NULL,0,NULL,0,&r,msg)){snprintf(err,256,"%s",msg);return NULL;}
  json_t *out=NULL;
- if(r.status==200)out=kei_prepare_bytes_session(meta,r.data,r.len,newer,reader,cancel,err);else snprintf(err,256,"APK HTTP %ld",r.status);
+ if(r.status==200)out=prepare_bytes_retain(meta,r.data,r.len,newer,reader,prepared,cancel,err);else snprintf(err,256,"APK HTTP %ld",r.status);
  net_free(&r);
- if(out&&cancelled(cancel)){snprintf(err,256,"Cancelled");json_decref(out);out=NULL;if(reader){kei_reader_close(*reader);*reader=NULL;}}
+ if(out&&cancelled(cancel)){snprintf(err,256,"Cancelled");json_decref(out);out=NULL;if(reader){kei_reader_close(*reader);*reader=NULL;}if(prepared){kei_prepared_factory_close(*prepared);*prepared=NULL;}}
  /* Diagnostic cache is not executable and is never a prerequisite for reading.
   * libctru FAT rename can fail if a previous record already exists. */
  if(out&&save(dir,meta,out,err)){json_object_set_new(out,"cacheWarning",json_string(err));err[0]=0;}
  return out;
 }
 
+json_t *kei_prepare_session(json_t *meta,const char *dir,bool newer,KeiReader **reader,atomic_bool *cancel,char err[256]){
+ return kei_prepare_session_retain(meta,dir,newer,reader,NULL,cancel,err);
+}
 json_t *kei_prepare(json_t *meta,const char *dir,atomic_bool *cancel,char err[256]){
  return kei_prepare_session(meta,dir,false,NULL,cancel,err);
 }

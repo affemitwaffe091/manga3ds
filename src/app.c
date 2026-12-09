@@ -57,26 +57,29 @@ static void logline(const char *s){
  FILE *f=fopen("sdmc:/3ds/manga3ds/reader.log","a");if(f){fprintf(f,"%s\n",s);fclose(f);}
 }
 static void worker_main(void *arg){
- Worker *job=arg;Runtime *r=NULL;KeiReader *k=NULL;
+ Worker *job=arg;Runtime *r=NULL;KeiReader *k=NULL;KeiPreparedFactory *prepared=NULL;
  while(!atomic_load(&job->stop)){
   if(!atomic_load(&job->ready)){svcSleepThread(5000000);continue;}
   job->rc=-1;job->error[0]=0;job->result=NULL;
-  char *json=NULL;
+  char *json=NULL;uint64_t started=net_now();
   if(job->action==FETCH_KEI){
+   kei_prepared_factory_close(prepared);prepared=NULL;
    runtime_close(r);r=NULL;kei_reader_close(k);k=NULL;
    job->result=kei_index_fetch_all(&job->cancel,job->error);job->rc=job->result?0:-1;
   }else if(job->action==PREPARE_KEI){
+   kei_prepared_factory_close(prepared);prepared=NULL;
    runtime_close(r);r=NULL;kei_reader_close(k);k=NULL;
-   job->result=kei_prepare_session(job->meta,KEI_CACHE,job->newer,&k,&job->cancel,job->error);job->rc=job->result?0:-1;
+   job->result=kei_prepare_session_retain(job->meta,KEI_CACHE,job->newer,&k,&prepared,&job->cancel,job->error);job->rc=job->result?0:-1;
   }else if(job->action==LOAD_KEI_FACTORY_CATALOG){
    runtime_close(r);r=NULL;kei_reader_close(k);k=NULL;
-   job->result=kei_prepare_factory_catalogue(job->meta,job->index,job->newer,&k,&job->cancel,job->error);
+   job->result=kei_prepare_factory_open(prepared,job->meta,job->index,job->newer,&k,&job->cancel,job->error);
    job->rc=job->result?0:-1;
   }else if(job->action==FETCH_REGISTRY){
    job->result=registry_fetch(&job->cancel,job->error);job->rc=job->result?0:-1;
   }else if(job->action==INSTALL){
    job->rc=store_install(MANGA_STORE,job->meta,&job->cancel,job->error);
   }else if(job->action==OPEN_SOURCE){
+   kei_prepared_factory_close(prepared);prepared=NULL;
    runtime_close(r);r=NULL;kei_reader_close(k);k=NULL;
    char *owned=NULL,*meta=NULL;size_t len=0;const char *code=NULL;
    if(job->meta){if(!store_load(MANGA_STORE,job->meta,&owned,&len,job->error)){code=owned;meta=json_dumps(job->meta,JSON_COMPACT);}}
@@ -107,10 +110,11 @@ static void worker_main(void *arg){
    json_error_t e;job->result=json_loads(json,JSON_REJECT_DUPLICATES,&e);free(json);
    if(!job->result){job->rc=-1;snprintf(job->error,sizeof job->error,"Invalid result");}
   }
+  char timing[100];snprintf(timing,sizeof timing,"Action %d elapsed %llu ms rc=%d",job->action,(unsigned long long)(net_now()-started),job->rc);logline(timing);
   json_decref(job->meta);job->meta=NULL;
   atomic_store(&job->ready,false);atomic_store(&job->done,true);
  }
- runtime_close(r);kei_reader_close(k);
+ runtime_close(r);kei_reader_close(k);kei_prepared_factory_close(prepared);
 }
 static void submit(Action a,unsigned index,json_t *meta){
  if(busy)return;
