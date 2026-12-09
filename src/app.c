@@ -444,8 +444,11 @@ int main(void){
  mkdir("sdmc:/3ds",0777);mkdir("sdmc:/3ds/manga3ds",0777);mkdir(MANGA_STORE,0777);
  includeAdult=content_preference_load(CONTENT_PREF);
  logline("Manga3DS AOT dev startup");
- bool rom=R_SUCCEEDED(romfsInit());void *sock=memalign(0x1000,0x100000);
- bool soc=sock&&R_SUCCEEDED(socInit(sock,0x100000));
+ bool rom=R_SUCCEEDED(romfsInit());size_t sockSize=w.newer?4*1024*1024:1024*1024;
+ void *sock=memalign(0x1000,sockSize);
+ bool soc=sock&&R_SUCCEEDED(socInit(sock,sockSize));
+ if(!soc&&w.newer){free(sock);sockSize=1024*1024;sock=memalign(0x1000,sockSize);soc=sock&&R_SUCCEEDED(socInit(sock,sockSize));}
+ s32 uiPriority=0x30;svcGetThreadPriority(&uiPriority,CUR_THREAD_HANDLE);net_set_ui_priority(uiPriority);
  bool net=rom&&soc&&net_init("romfs:/ca-bundle")==0;
  Thread thread=NULL;
  if(net){

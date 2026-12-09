@@ -50,6 +50,23 @@ static curl_socket_t open_public(void *p,curlsocktype why,struct curl_sockaddr *
  const struct sockaddr_in *v=(const struct sockaddr_in*)&addr->addr;
  if(!net_public_ipv4(ntohl(v->sin_addr.s_addr)))return CURL_SOCKET_BAD;
  curl_socket_t fd=socket(addr->family,addr->socktype,addr->protocol);
+#ifdef __3DS__
+ /* Hardware tuning informed by SpeedyFTP's published measurements.
+  * Keep windows below 64 KiB; use smaller sizes if SOC refuses.
+  * Only receive is enlarged for our HTTPS download workload. */
+ if(fd!=CURL_SOCKET_BAD){
+  const int candidates[]={32768,16384};
+  int accepted=0;
+  for(unsigned i=0;i<sizeof candidates/sizeof *candidates;i++)
+   if(!setsockopt(fd,SOL_SOCKET,SO_RCVBUF,&candidates[i],sizeof candidates[i])){
+    accepted=candidates[i];break;
+   }
+  int actual=0;socklen_t size=sizeof actual;
+  if(getsockopt(fd,SOL_SOCKET,SO_RCVBUF,&actual,&size))actual=-1;
+  FILE *f=fopen("sdmc:/3ds/manga3ds/net-perf.log","a");
+  if(f){fprintf(f,"receive window requested=%d actual=%d\n",accepted,actual);fclose(f);}
+ }
+#endif
  return fd;
 }
 int net_valid_url(const char *s){
@@ -90,6 +107,26 @@ static size_t header(char *p,size_t a,size_t b,void *opaque){
  if(end-v>4096)return n;char *key=strndup(p,s-p),*value=strndup(v,end-v);if(!key||!value){free(key);free(value);return 0;}
  for(char *i=key;*i;i++)*i=tolower((unsigned char)*i);r->headers[r->count++]=(Header){key,value};return n;
 }
+#ifdef __3DS__
+static int download_priority=0x2f;
+void net_set_ui_priority(int ui){
+ download_priority=ui>0x18&&ui<=0x3f?ui-1:0x18;
+}
+static int network_priority_enter(void){
+ s32 old;
+ if(R_FAILED(svcGetThreadPriority(&old,CUR_THREAD_HANDLE)))return -1;
+ if(old<=download_priority)return -1;
+ if(R_FAILED(svcSetThreadPriority(CUR_THREAD_HANDLE,download_priority)))return -1;
+ return old;
+}
+static void network_priority_leave(int old){
+ if(old>=0)svcSetThreadPriority(CUR_THREAD_HANDLE,old);
+}
+#else
+void net_set_ui_priority(int ui){(void)ui;}
+static int network_priority_enter(void){return -1;}
+static void network_priority_leave(int old){(void)old;}
+#endif
 static int stopped(NetBudget *b){return (b->cancel&&atomic_load(b->cancel))||net_now()>=b->deadline;}
 static int progress(void *p,curl_off_t a,curl_off_t b,curl_off_t c,curl_off_t d){(void)a;(void)b;(void)c;(void)d;return stopped(p);}
 static int same_origin(const char *a,const char *b){
@@ -129,7 +166,8 @@ int net_request(NetBudget *b,const char *url,const char *method,const unsigned c
   curl_easy_setopt(c,CURLOPT_NOPROGRESS,0L);curl_easy_setopt(c,CURLOPT_XFERINFOFUNCTION,progress);curl_easy_setopt(c,CURLOPT_XFERINFODATA,b);
   if(!strcmp(method,"HEAD"))curl_easy_setopt(c,CURLOPT_NOBODY,1L);
   if(!strcmp(method,"POST")){curl_easy_setopt(c,CURLOPT_POST,1L);curl_easy_setopt(c,CURLOPT_POSTFIELDS,body?(const char*)body:"");curl_easy_setopt(c,CURLOPT_POSTFIELDSIZE_LARGE,(curl_off_t)bodylen);}
-  CURLcode code=curl_easy_perform(c);b->bytes+=out->len;
+  int old_priority=network_priority_enter();
+  CURLcode code=curl_easy_perform(c);network_priority_leave(old_priority);b->bytes+=out->len;
 #ifdef __3DS__
   double total=0,connect=0,tls=0,first=0;long fresh=0;
   curl_easy_getinfo(c,CURLINFO_TOTAL_TIME,&total);
@@ -237,12 +275,13 @@ static int split_image(NetBudget *b,CURLM **pool,const char *url,const Header *h
   curl_multi_setopt(*pool,CURLMOPT_MAXCONNECTS,(long)IMAGE_PARTS);
  }
  CURLM *multi=*pool;ImagePart parts[IMAGE_PARTS]={0};int rc=-1,running=0;
- uint64_t began=net_now();
+ uint64_t began=net_now();int old_priority=-1;
  for(unsigned i=0;i<n;i++){
   ImagePart *p=parts+i;p->begin=start+(remaining*i)/n;p->end=start+(remaining*(i+1))/n-1;
   if(configure_part(p,b,url,h,count,etag)||curl_multi_add_handle(multi,p->easy)!=CURLM_OK)goto done;
   p->added=true;b->requests++;
  }
+ old_priority=network_priority_enter();
  do {
   if(stopped(b)||curl_multi_perform(multi,&running)!=CURLM_OK)goto done;
   int messages=0;CURLMsg *msg;
@@ -267,6 +306,7 @@ static int split_image(NetBudget *b,CURLM **pool,const char *url,const Header *h
   probe->len=total;data[total]=0;probe->status=200;rc=0;
  }
 done:
+ network_priority_leave(old_priority);
  for(unsigned i=0;i<n;i++){
   ImagePart *p=parts+i;b->bytes+=p->res.len;
   if(p->added)curl_multi_remove_handle(multi,p->easy);

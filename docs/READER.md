@@ -138,3 +138,26 @@ that unsupported setting is not applied in the final downloader.
 The range-assembled page was byte-identical to an ordinary GET in the
 host test (tests/net-image-test.c). Prefetch and rendering were tested
 on the New 3DS.
+
+### SpeedyFTP-inspired socket tuning
+
+Reference: https://github.com/Octoblimp/SpeedyFTP at
+c799e98482cb00b5ee95ce28cba62d0c1372dd6c (GPL-3.0). Its hardware
+measurements suggest staying below 64 KiB socket buffers and avoiding
+UI scheduling starvation. Independently adapted these ideas to our
+HTTPS client: request a 32 KiB receive buffer, try 16 KiB if refused,
+otherwise retain the default; allocate a 4 MiB SOC pool on New 3DS
+with a 1 MiB fallback; temporarily prioritize socket servicing above
+the UI, restoring the worker's priority for conversion and decoding.
+No FTP implementation or disk worker is imported. TLS and the
+validated image-range fallback are unchanged. The actual accepted
+buffer size is logged in net-perf.log.
+
+Physical New 3DS validation: SOC accepted 32768 bytes on the tested
+HTTPS sockets. Same-page timings with the tuned buffers and existing
+range downloader: page 7 (565076 bytes) 4813 ms; page 8 (435349 bytes)
+2801 ms. The previous range-only build took 13666 and 7812 ms,
+respectively. These are live observations, not controlled throughput
+guarantees. Page 7 rendered correctly and page 8 prefetched successfully.
+Host range equality and cancellation tests passed. No isolated benchmark
+of each tuning parameter or old-model hardware test was performed.

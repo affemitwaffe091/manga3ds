@@ -10,6 +10,7 @@ typedef struct { atomic_bool *cancel; uint64_t deadline; size_t bytes; unsigned 
 uint64_t net_now(void);
 int net_init(const char *ca);
 void net_exit(void);
+void net_set_ui_priority(int ui);
 int net_public_ipv4(uint32_t ip);
 int net_valid_url(const char *url);
 int net_header_valid(const char *k,const char *v);

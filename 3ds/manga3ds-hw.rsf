@@ -42,6 +42,7 @@ AccessControlInfo:
     ExitThread: 9
     SleepThread: 10
     GetThreadPriority: 11
+    SetThreadPriority: 12
     ReleaseMutex: 20
     CreateEvent: 23
     SignalEvent: 24
