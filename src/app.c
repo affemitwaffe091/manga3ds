@@ -13,7 +13,7 @@
 #include "viewport.h"
 
 u32 __stacksize__=256*1024;
-typedef enum {SOURCES,REGISTRY,CATALOG,CHAPTERS,PAGES,READING,KEI_RESULT} Screen;
+typedef enum {SOURCES,REGISTRY,CATALOG,CHAPTERS,PAGES,READING,KEI_RESULT,KEI_CATALOG} Screen;
 typedef enum {FETCH_REGISTRY,INSTALL,OPEN_SOURCE,LOAD_CATALOG,LOAD_CHAPTERS,LOAD_PAGES,LOAD_IMAGE,FETCH_KEI,PREPARE_KEI} Action;
 typedef struct {
  atomic_bool ready,done,stop,cancel;
@@ -104,22 +104,31 @@ static void apply_filter(void){
 }
 static unsigned count(void){
  switch(screen){case SOURCES:return 3+json_array_size(installed);case REGISTRY:return filteredCount;
+ case KEI_CATALOG:return json_array_size(json_object_get(json_object_get(keiResult,"catalogue"),"mangas"));
  case CATALOG:return json_array_size(items(catalog));case CHAPTERS:return json_array_size(items(chapters));case PAGES:return json_array_size(items(pages));default:return 0;}
 }
 static json_t *entry(unsigned i){
  switch(screen){case SOURCES:return i>=3?json_array_get(installed,i-3):NULL;
  case REGISTRY:return i<filteredCount?json_array_get(registry,filtered[i]):NULL;
+ case KEI_CATALOG:return json_array_get(json_object_get(json_object_get(keiResult,"catalogue"),"mangas"),i);
  case CATALOG:return json_array_get(items(catalog),i);case CHAPTERS:return json_array_get(items(chapters),i);case PAGES:return json_array_get(items(pages),i);default:return NULL;}
 }
 static void draw_menu(void){
  consoleSelect(&lower);consoleClear();
  printf("Manga3DS AOT dev | %s\n",w.newer?"N3DS":"O3DS");
  puts("---------------------------------------");
- const char *names[]={"Sources","Extension registry","Manga catalogue","Chapters","Pages","Reader","APK conversion probe"};
+ const char *names[]={"Sources","Extension registry","Manga catalogue","Chapters","Pages","Reader","APK conversion probe","Converted APK catalogue"};
  printf("%s",names[screen]);if(screen==CATALOG)printf(" | %s %u",mode,sourcePage);puts("");
  if(screen==KEI_RESULT){
   json_t *v=json_object_get(keiResult,"values");char name[35],base[80];safe_text(name,sizeof name,str(v,"name"));safe_text(base,sizeof base,str(v,"baseUrl"));
-  printf("%s\n%s\nLanguage: %s\nLatest: %s\n\nAPK metadata conversion passed.\nSource code cached on SD.\nFull manga APIs not supported yet.\n\nB: back",name,base,str(v,"lang"),json_integer_value(json_object_get(v,"latest"))?"yes":"no");
+  printf("%s\n%s\nLanguage: %s\nLatest: %s\n\nAPK metadata conversion passed.\n",name,base,str(v,"lang"),json_integer_value(json_object_get(v,"latest"))?"yes":"no");
+  if(json_is_true(json_object_get(keiResult,"catalogueSupported"))){
+   printf("APK catalogue: %u entries\nA: inspect converted catalogue\n",(unsigned)json_array_size(json_object_get(json_object_get(keiResult,"catalogue"),"mangas")));
+  }else{
+   char detail[110];safe_text(detail,sizeof detail,str(keiResult,"catalogueError"));
+   printf("Catalogue unsupported:\n%s\n",detail);
+  }
+  puts("Chapters/pages not supported.\nB: back");
  }else if(screen==READING){
   printf("Page %u / %u\n",readerPage+1,(unsigned)json_array_size(items(pages)));
   printf("%u x %u | Zoom %u%%\n",current.w,current.h,view.zoom);
@@ -128,12 +137,13 @@ static void draw_menu(void){
   unsigned n=count(),start=selected>9?selected-9:0;
   if(n)printf("%u / %u\n",selected+1,n);else puts("No entries");
   for(unsigned i=start;i<n&&i<start+11;i++){
-   char name[34];const char *s=screen==SOURCES&&i==0?"Dark Legacy Comics (built-in)":screen==SOURCES&&i==1?"Keiyoushi APKs (experimental)":screen==SOURCES&&i==2?"Legacy Tsuyoushi registry":str(entry(i),"name");
+   char name[34];const char *s=screen==SOURCES&&i==0?"Dark Legacy Comics (built-in)":screen==SOURCES&&i==1?"Keiyoushi APKs (experimental)":screen==SOURCES&&i==2?"Legacy Tsuyoushi registry":str(entry(i),screen==KEI_CATALOG?"title":"name");
    safe_text(name,sizeof name,s);printf("%c %s\n",i==selected?'>':' ',name);
   }
   if(screen==SOURCES)puts("A: open | Y: remove installed");
   else if(screen==REGISTRY)puts(keiRegistry?"A: convert probe | X: filter | B: back":"A: install | X: filter | B: back");
   else if(screen==CATALOG)puts("A: open | X: search | Y: latest\nL/R: catalogue page");
+  else if(screen==KEI_CATALOG)puts("Original APK output | B: back\nRead-only probe; no chapters yet");
   else puts("A: open | B: back");
  }
  char safe[100];safe_text(safe,sizeof safe,message);if(*safe)printf("\n%s\n",safe);
@@ -159,7 +169,7 @@ static void complete(void){
   return;
  }
  switch(w.action){
- case FETCH_KEI:case FETCH_REGISTRY:keiRegistry=w.action==FETCH_KEI;replace(&registry,w.result);w.result=NULL;screen=REGISTRY;apply_filter();note(keiRegistry?"Metadata-only AOT test; not yet a reader":"Select source, then A to install");break;
+ case FETCH_KEI:case FETCH_REGISTRY:keiRegistry=w.action==FETCH_KEI;replace(&registry,w.result);w.result=NULL;screen=REGISTRY;apply_filter();note(keiRegistry?"Experimental AOT catalogue probe":"Select source, then A to install");break;
  case PREPARE_KEI:replace(&keiResult,w.result);w.result=NULL;screen=KEI_RESULT;note("");break;
  case INSTALL:reload();screen=SOURCES;selected=0;note("Installed. Select source to open.");break;
  case OPEN_SOURCE:case LOAD_CATALOG:replace(&catalog,w.result);w.result=NULL;screen=CATALOG;selected=0;note("");break;
@@ -170,7 +180,8 @@ static void complete(void){
  dirty=true;
 }
 static void back(void){
- if(screen==KEI_RESULT){screen=REGISTRY;replace(&keiResult,NULL);}
+ if(screen==KEI_CATALOG){screen=KEI_RESULT;selected=0;}
+ else if(screen==KEI_RESULT){screen=REGISTRY;replace(&keiResult,NULL);}
  else if(screen==REGISTRY||screen==CATALOG){screen=SOURCES;selected=0;}
  else if(screen==CHAPTERS){screen=CATALOG;selected=titleIndex;}
  else if(screen==PAGES){screen=CHAPTERS;selected=chapterIndex;}
@@ -180,6 +191,10 @@ static void back(void){
 static void input(u32 down,u32 held){
  if(busy){if(down&KEY_B){atomic_store(&w.cancel,true);note("Cancelling...");}return;}
  if(down&KEY_B){back();return;}
+ if(screen==KEI_RESULT){
+  if((down&KEY_A)&&json_is_true(json_object_get(keiResult,"catalogueSupported"))){screen=KEI_CATALOG;selected=0;dirty=true;}
+  return;
+ }
  if(screen==READING){
   unsigned n=json_array_size(items(pages));
   if((down&KEY_R)&&readerPage+1<n){submit(LOAD_IMAGE,readerPage+1,NULL);return;}

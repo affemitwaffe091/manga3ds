@@ -88,5 +88,19 @@ int main(int argc,char **argv){
  else{
   printf("{const score=%s;for(const [s,i] of [[null,0],['',0],['x',-1],['x',1]]){let failed=false;try{score(s,i)}catch{failed=true}if(!failed)throw Error('String bounds');}}\n",js);free(js);
  }
+ rc|=emit(b,n,"LCalc;","staticInit","()I","","1213");
+ rc|=emit(b,n,"LCalc;","arrayRoundTrip","(I)I","4","46");
+ rc|=emit(b,n,"LCalc;","arrayCall","(I)I","3","7");
+ rc|=emit(b,n,"LCalc;","stringArray","(I)I","2","5");
+ rc|=emit(b,n,"LCalc;","arrayCast","()I","","1");
+ if(dex_aot_compile(b,n,"LCalc;","arrayRoundTrip","(I)I",&js,err))rc=1;
+ else{
+  printf("{const f=%s;for(const n of [0,-1,20000]){let failed=false;try{f(n)}catch{failed=true}if(!failed)throw Error('Array bounds');}}\n",js);free(js);
+ }
+ DexAotOptions stateless={.stateless_receiver=1};
+ if(dex_aot_compile_ex(b,n,"LCalc$ConcreteSource;","pure","()I",&stateless,&js,err))rc=1;
+ else{printf("if((%s)()!==123)throw Error('Inherited entry');\n",js);free(js);}
+ if(dex_aot_compile_ex(b,n,"LCalc$ConcreteSource;","readState","()I",&stateless,&js,err))rc=1;
+ else{printf("{let failed=false;try{(%s)()}catch{failed=true}if(!failed)throw Error('Uninitialized receiver read');}\n",js);free(js);}
  free(b);if(!rc)puts("console.log('DEX AOT generated JS tests PASS');");return rc;
 }

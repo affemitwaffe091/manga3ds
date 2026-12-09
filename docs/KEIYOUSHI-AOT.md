@@ -52,7 +52,7 @@ The current real APK has 71,424 DEX bytes and a generated entry class
 `Lkeiyoushi/source/Generated;`. Keiyoushi's current ABI includes
 `KeiSource` and suspend methods: this is not the old Tachiyomi API.
 
-## Required before real APK reader support
+## Initial requirements before real APK reader support (historical checklist)
 
 1. Add class hierarchy and member resolution, field/object construction,
    invoke dispatch, arrays, wide/float values, exception handling and
@@ -132,7 +132,7 @@ compare against Node. These changes have only been exercised on the host.
    compiler ABI and adapter ABI. On hardware, measure peak memory during
    extraction, conversion and execution separately, and test interrupted updates.
 
-## APK object linking and chapter model verification
+## APK object linking and chapter model verification (intermediate milestone)
 
 The native emitter builds a per-entry worklist with up to 96 method IDs,
 one shared 100,000-step execution budget and 256 KiB of generated source.
@@ -173,7 +173,7 @@ Pepper&Carrot archive. Host builds need mbedTLS crypto headers and library
 References: [publisher metadata](https://github.com/keiyoushi/extensions/blob/repo/repo.json)
 and [Android v2 specification](https://source.android.com/docs/security/features/apksigning/v2).
 
-## Kotlin suspension
+## Kotlin suspension (intermediate milestone)
 
 `dex_aot_compile_resumable` compiles an original Kotlin suspend entry and its
 generated `ContinuationImpl` subclasses. A host-supplied descriptor selects
@@ -195,3 +195,63 @@ builds a Kotlin fixture, converts the DEX with the native compiler and runs
 the generated JS. Host verification used Kotlin 2.1.20 and D8 8.6.27, with
 two suspensions, nested completion, saved local values, repeated resumption
 rejection, failure delivery, an immediate result and a tail suspension.
+
+## Milestone 2: original APK catalogue on physical New 3DS (2026-12-09)
+
+The first-party Keiyoushi Dark Legacy Comics APK (v1.6.1, 106001,
+SHA-256 dfa1bc0e33951cc623be6957d0056bef270079e4fbaddf4953c4f47a927cb58f)
+now produces its own catalogue using the native AOT compiler and pinned
+QuickJS. The production preparation path verifies the v2 signature, checks
+package/version, resolves public inherited methods from the manifest entry
+class, and compiles the original getPopularManga suspend method and its
+reachable dependencies. No provider-specific rewrite, DEX ID table, Android
+runtime or server-side conversion is used. It returns two titles, /archive
+and /specials/1.php, with author, thumbnail URL and status matching upstream.
+
+Generic changes:
+* Fix devkitARM uint32_t/unsigned pointer mismatch in the linker.
+* One-dimensional int and reference arrays, filled-new-array/range,
+  length, read/write, restricted type checks and bounded allocation.
+* Per-bundle static fields and class initialization, including superclass
+  initialization order, enum allocation/ordinal, and initialization-once
+  semantics. Encoded static values, wide static fields, interface default
+  initialization, arbitrary external superclasses and cycles are rejected.
+  The state is local to one invocation, not persistent Java class storage.
+* Exact trusted host descriptor bindings for external calls, allocation,
+  static getters and casts. Java/Kotlin collections, enum entries and empty
+  JSON maps are separate from Manga3DS SManga/MangasPage adapters.
+* A stateless source receiver is derived from the APK's actual class
+  hierarchy. This is explicitly NOT source initialization: its fields
+  cannot be accessed. A suspend entry with no configured endpoint must
+  complete synchronously. A source needing initialized fields, I/O,
+  unsupported calls or exception handlers is reported unsupported.
+* ABI 3 diagnostic records hold optional validated catalogue output, but
+  readerSupported remains false. Cached generated code is not executed.
+  The registry and result screens clearly distinguish a read-only converted
+  catalogue from the existing functional native/Tsuyoushi reader.
+
+Verification:
+* scripts/test-keiyoushi.sh passes on DroidDeck (original signed APKs,
+  tampered APK rejection, existing metadata/model tests, new arrays, bounds,
+  superclass/static initialization and inherited receiver rejection tests).
+* scripts/test-kotlin-aot.sh passes on DroidDeck with Kotlin 2.1.20 and D8;
+  generated continuation fixture executed by Node.
+* scripts/test-kei-catalog.sh passes on DroidDeck, using the original signed
+  Dark Legacy Comics APK and the production QuickJS preparation path. The
+  optional Pepper&Carrot APK remains a metadata-only fallback.
+* Native CIA cross-build and AM installation succeeded. The real N3DS
+  downloaded the live 627-entry registry, selected Dark Legacy Comics,
+  verified and converted the original APK, displayed the two-entry catalogue,
+  and wrote a 13,237-byte ABI 3 diagnostic record with the correct APK hash.
+  The installed test build predates only the subsequent portable digest API
+  change and superclass-cycle rejection hardening; the final CIA cross-build
+  also succeeds. The existing reader was opened successfully before the new
+  catalogue probe was integrated.
+
+Next priority: construct real stateful source receivers and design explicit
+bounded HTTP/HTML adapters, including a general suspension request/response
+bridge. Test original chapter and page methods with local fixtures before
+live networking. Do not equate this static catalogue success with arbitrary
+Keiyoushi compatibility, search, chapter fetching, image playback or O3DS
+support. OkHttp/Jsoup, exception handlers, full interface dispatch and
+persistent source state remain open.

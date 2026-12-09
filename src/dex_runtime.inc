@@ -1,0 +1,22 @@
+/* A bounded per-execution Java subset. These helpers are shared by all
+ * generated methods; state never crosses extension contexts. */
+#define DEX_RUNTIME_HELPERS \
+ "const statics=Object.create(null),initState=Object.create(null),parents=Object.create(null),initializers=Object.create(null);" \
+ "function init(t){if(initState[t]===2||initState[t]===1)return;if(initState[t]===3)throw Error('DEX failed class initialization');" \
+ "if(--fuel<0)throw Error('DEX initialization budget');initState[t]=1;try{if(parents[t]!==undefined)init(parents[t]);" \
+ "if(initializers[t]!==undefined)m[initializers[t]]();initState[t]=2;}catch(e){initState[t]=3;throw e;}}" \
+ "const arrays=new WeakMap(),enums=new WeakMap(),hostTypes=new WeakMap(),constants=new Map();let arraySlots=0;" \
+ "function hostTag(t,o){if(o===null||typeof o!=='object')throw Error('DEX host object');hostTypes.set(o,t);return o;}" \
+ "function hostIs(o,t){return hostTypes.get(o)===t;}" \
+ "function hostData(o,t){if(!hostIs(o,t))throw Error('DEX host receiver '+t);return o;}" \
+ "function hostConstant(k,t,o){if(!constants.has(k))constants.set(k,hostTag(t,o));return constants.get(k);}" \
+ "function ref(v){return v===0||typeof v==='string'||(v!==null&&typeof v==='object');}" \
+ "function arrMeta(a){const v=arrays.get(a);if(!v)throw Error('DEX array receiver');return v;}" \
+ "function arrValues(a){return arrMeta(a).items;}" \
+ "function makeArray(k,t,n){if(!Number.isInteger(n)||n<0||n>16384||arraySlots+n>32768)throw Error('DEX array limit');" \
+ "arraySlots+=n;const a={};arrays.set(a,{kind:k,type:t,items:Array(n).fill(0)});return a;}" \
+ "function arrIndex(a,i,r){const v=arrMeta(a);if(!Number.isInteger(i)||i<0||i>=v.items.length||(v.kind!==0)!==!!r)throw Error('DEX array access');return v;}" \
+ "function arrGet(a,i,r){return arrIndex(a,i,r).items[i];}" \
+ "function arrSet(a,i,x,r){const v=arrIndex(a,i,r);if(r){if(!ref(x)||(x!==0&&((v.kind===1&&typeof x!=='string')||(v.kind===3&&!isa(x,v.type))||(v.kind===4&&!enums.has(x)))))throw Error('DEX array store');}" \
+ "else{if(!Number.isInteger(x))throw Error('DEX int array value');x|=0;}v.items[i]=x;}" \
+ "function enumOrdinal(v){const e=enums.get(v);if(!e)throw Error('DEX enum receiver');return e.ordinal;}"

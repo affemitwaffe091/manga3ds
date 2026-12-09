@@ -60,11 +60,11 @@ build/manga3ds-hw.cia: build/manga3ds-hw.elf build/manga3ds-hw.smdh build/manga3
 .PHONY: hardware-cia
 hardware-cia: build/manga3ds-hw.cia
 
-READER_SRC := src/app.c src/kei_index.c src/kei_apk.c src/apk_v2.c src/dex_aot.c src/kei_prepare.c src/runtime.c src/urlhost.c src/net.c src/registry.c src/image.c src/viewport.c $(QJS_SRC)
+READER_SRC := src/app.c src/kei_index.c src/kei_apk.c src/apk_v2.c src/dex_aot.c src/kei_prepare.c src/kei_catalog.c src/runtime.c src/urlhost.c src/net.c src/registry.c src/image.c src/viewport.c $(QJS_SRC)
 READER_LIBS := -ljansson
 .PHONY: reader
 reader: build/manga3ds.cia
-build/manga3ds-reader.elf: src/dex_link.inc $(READER_SRC) build/embedded.h $(wildcard src/*.h) | check-engine
+build/manga3ds-reader.elf: src/dex_link.inc src/dex_runtime.inc $(READER_SRC) build/embedded.h $(wildcard src/*.h) | check-engine
 	$(ARM) $(ARMFLAGS) -o $@ $(READER_SRC) -L$(DEVKITPRO)/portlibs/3ds/lib $(READER_LIBS) $(HW_LIBS)
 build/manga3ds.smdh: 3ds/icon.png
 	mkdir -p build

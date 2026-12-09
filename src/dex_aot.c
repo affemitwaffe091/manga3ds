@@ -64,12 +64,27 @@ static int literal(const Dex *d,uint32_t ix,Out *o){
   count++;if(!add(o,"\\u%04x",c))return 0;
  }return count==expected&&add(o,"\"");
 }
+/* Validate a single supported descriptor, including one-dimensional arrays
+ * of references or int. No embedded punctuation can become JS source. */
+static size_t descriptor_len(const char *p,int result){
+ const char *start=p;
+ if(*p=='['){p++;if(*p=='I')return 2;if(*p!='L')return 0;}
+ if(*p=='L'){
+  const char *end=strchr(p,';');
+  if(!end||end==p+1)return 0;
+  for(const char *q=p+1;q<end;q++)if(*q=='['||*q=='('||*q==')'||*q=='.')return 0;
+  return (size_t)(end-start+1);
+ }
+ if(p==start&&*p&&(strchr("JFIZBCS",*p)||(result&&*p=='V')))return 1;
+ return 0;
+}
+static char return_kind(const char *sig){const char *p=strchr(sig,')');return p?p[1]:0;}
+static int reference_kind(char t){return t=='L'||t=='[';}
 static int type_sig(const Dex *d,uint32_t t,const char **s,int result){
- if(!**s)return 0;
- if(strchr("JFIZBCS",**s)||(result&&**s=='V')){char b[2]={**s,0};if(!type_eq(d,t,b))return 0;(*s)++;return 1;}
  size_t n;uint32_t units;
  const uint8_t *desc=string(d,type_string(d,t),&n,&units);
- if(!desc||n<3||desc[0]!='L'||desc[n-1]!=';'||memchr(desc,';',n-1)||strncmp(*s,(const char*)desc,n))return 0;
+ size_t len=descriptor_len(*s,result);
+ if(!desc||!len||n!=len||memcmp(*s,desc,n))return 0;
  *s+=n;return 1;
 }
 static int proto(const Dex *d,uint32_t p,const char *sig,unsigned *argc){
@@ -103,7 +118,9 @@ static int locate(const Dex *d,const char *cls,const char *name,const char *sig,
 static unsigned width(unsigned op){
  if((op>=0xbb&&op<=0xc5)||op==0x7d||op==0x7e||op==0x04||op==0x10||op==0x81||op==0x84||(op>=0x8d&&op<=0x8f))return 1;
  if((op>=0x9b&&op<=0xa5)||op==0x05||op==0x16||op==0x19||op==0x31)return 2;
- if(op==0x22||op==0x1f||op==0x20||(op>=0x52&&op<=0x5f))return 2;
+ if(op==0x22||op==0x23||op==0x1f||op==0x20||(op>=0x44&&op<=0x51)||(op>=0x52&&op<=0x6d))return 2;
+ if(op==0x21)return 1;
+ if(op==0x24||op==0x25)return 3;
  if((op>=0x6e&&op<=0x72)||(op>=0x74&&op<=0x78)||op==0x2b||op==0x2c||op==0x06||op==0x17)return 3;
  if(op==0x18)return 5;
  if(op==0x27||op==0x00||op==0x01||op==0x07||op==0x0e||op==0x0f||op==0x11||op==0x12||op==0x28||op==0x7b||op==0x7c|| (op>=0xb0&&op<=0xba))return 1;
@@ -115,7 +132,7 @@ static unsigned width(unsigned op){
  * that instruction also prevents branches into the middle of the pair. */
 static unsigned instruction_width(const uint8_t *code,unsigned pc,unsigned count){
  unsigned op=code[2*pc],w=width(op);
- if(((op>=0x6e&&op<=0x72)||(op>=0x74&&op<=0x78))&&count-pc>w){
+ if(((op>=0x6e&&op<=0x72)||(op>=0x74&&op<=0x78)||op==0x24||op==0x25)&&count-pc>w){
   unsigned result=code[2*(pc+w)];
   if(result>=0x0a&&result<=0x0c)return w+1;
  }
@@ -201,8 +218,8 @@ static int emit_arguments(Out *o,const char *sig,unsigned argc,unsigned flags,un
   }else if(*p=='F'){
    if(!add(o,"r[%u]=bits(args[%u]);",slot++,index))return 0;
   }else{
-   if(!add(o,*p=='L'?"r[%u]=args[%u]??0;":"r[%u]=args[%u];",slot++,index))return 0;
-   if(*p=='L')p=strchr(p,';'); /* proto() already matched the full descriptor. */
+   if(!add(o,reference_kind(*p)?"r[%u]=args[%u]??0;":"r[%u]=args[%u];",slot++,index))return 0;
+   if(reference_kind(*p))p+=descriptor_len(p,0)-1;
   }
  }
  return slot==regs&&index==args;
@@ -216,6 +233,7 @@ static int wide_binary(Out *o,unsigned op,unsigned dst,unsigned left,unsigned ri
  if(op==10)add(o,"a=BigInt.asUintN(64,a);");
  return add(o,"let v=a%sb;r[%u]=Number(BigInt.asIntN(32,v));r[%u]=Number(BigInt.asIntN(32,v>>32n));}",operators[op],dst,dst+1);
 }
+#include "dex_runtime.inc"
 #include "dex_link.inc"
 
 static int emit_method(const Dex d,Bundle *bundle,Out *out,unsigned method,unsigned off,unsigned flags,
@@ -265,7 +283,7 @@ static int emit_method(const Dex d,Bundle *bundle,Out *out,unsigned method,unsig
     else add(&o,"r[%u]=r[%u];r[%u]=r[%u];",a,b,a+1,b+1);
     break;
    case 0x10:
-    if(sig[strlen(sig)-1]!='J')goto fail;
+    if(return_kind(sig)!='J')goto fail;
     REG(a+1);add(&o,"return (BigInt(r[%u]|0)<<32n)|BigInt(r[%u]>>>0);",a+1,a);terminal=1;break;
    case 0x16:case 0x17:case 0x18:case 0x19:{
     REG(a+1);int32_t lo=0,hi=0;
@@ -279,6 +297,23 @@ static int emit_method(const Dex d,Bundle *bundle,Out *out,unsigned method,unsig
    case 0x22:
     REG(a);why="Unsupported allocation or class initializer";
     if(!emit_new(&d,bundle,&o,a,y))goto fail;break;
+   case 0x21:
+    b=a>>4;a&=15;REG(a);REG(b);add(&o,"r[%u]=arrValues(r[%u]).length;",a,b);break;
+   case 0x23:
+    b=a>>4;a&=15;REG(a);REG(b);why="Unsupported array type";
+    if(!emit_array_new(&d,&o,a,b,y))goto fail;break;
+   case 0x24:case 0x25:
+    why="Invalid filled array";
+    if(!emit_array_filled(&d,&o,code+2*pc,regs,u16(c+4),w))goto fail;break;
+   case 0x44:case 0x46:case 0x4b:case 0x4d:
+    b=y&255;k=y>>8;REG(a);REG(b);REG(k);
+    if(op<0x4b)add(&o,"r[%u]=arrGet(r[%u],r[%u],%u);",a,b,k,op==0x46);
+    else add(&o,"arrSet(r[%u],r[%u],r[%u],%u);",b,k,a,op==0x4d);
+    break;
+   case 0x60:case 0x62:case 0x63:case 0x64:case 0x65:case 0x66:
+   case 0x67:case 0x69:case 0x6a:case 0x6b:case 0x6c:case 0x6d:
+    REG(a);why="Unresolved static field or unsupported initialization";
+    if(!emit_static(&d,bundle,&o,op,a,y))goto fail;break;
    case 0x1f:case 0x20:
     b=op==0x20?a>>4:a;if(op==0x20)a&=15;REG(a);REG(b);
     if(type_eq(&d,y,"Ljava/lang/String;")||type_eq(&d,y,"Ljava/lang/CharSequence;")){
@@ -286,8 +321,8 @@ static int emit_method(const Dex d,Bundle *bundle,Out *out,unsigned method,unsig
      else add(&o,"if(r[%u]!==0&&typeof r[%u]!=='string')throw Error('DEX String cast');",a,a);
      break;
     }
-    if(bundle->suspend&&(type_eq(&d,y,"Lkotlin/coroutines/Continuation;")||type_eq(&d,y,bundle->suspend->owner))){
-     const char *test=type_eq(&d,y,bundle->suspend->owner)?"endpoints.has(v)":"v===root||Number.isInteger(v?.resumeId)";
+    if(bundle->suspend&&(type_eq(&d,y,"Lkotlin/coroutines/Continuation;")||(bundle->suspend->owner&&type_eq(&d,y,bundle->suspend->owner)))){
+     const char *test=bundle->suspend->owner&&type_eq(&d,y,bundle->suspend->owner)?"endpoints.has(v)":"v===root||Number.isInteger(v?.resumeId)";
      add(&o,"{const v=r[%u];",b);
      if(op==0x20)add(&o,"r[%u]=Number(%s);}",a,test);
      else add(&o,"if(v!==0&&!(%s))throw Error('DEX cast');}",test);
@@ -297,6 +332,7 @@ static int emit_method(const Dex d,Bundle *bundle,Out *out,unsigned method,unsig
      if(op==0x20)add(&o,"r[%u]=Number(r[%u]!==0);",a,b);
      break;
     }
+    if(emit_host_cast(&d,bundle,&o,op,a,b,y))break;
     if(!class_def(&d,y))goto fail;
     if(op==0x20)add(&o,"r[%u]=Number(isa(r[%u],%u));",a,b,y);
     else add(&o,"if(r[%u]!==0&&!isa(r[%u],%u))throw Error('DEX cast');",a,b,y);
@@ -328,9 +364,9 @@ static int emit_method(const Dex d,Bundle *bundle,Out *out,unsigned method,unsig
     }else if(op==0x8e)add(&o,"r[%u]=r[%u]&65535;",a,b);
     else{unsigned shift=op==0x8d?24:16;add(&o,"r[%u]=(r[%u]<<%u)>>%u;",a,b,shift,shift);}
     break;
-   case 0x0e:if(sig[strlen(sig)-1]!='V')goto fail;add(&o,"return undefined;");terminal=1;break;
-   case 0x0f:if(sig[strlen(sig)-1]=='F'){REG(a);add(&o,"return float(r[%u]);",a);terminal=1;break;}if(!strchr("IZBCS",sig[strlen(sig)-1]))goto fail;REG(a);add(&o,"return r[%u]|0;",a);terminal=1;break;
-   case 0x11:if(sig[strlen(sig)-1]!=';')goto fail;REG(a);add(&o,"return r[%u]===0?null:r[%u];",a,a);terminal=1;break;
+   case 0x0e:if(return_kind(sig)!='V')goto fail;add(&o,"return undefined;");terminal=1;break;
+   case 0x0f:if(return_kind(sig)=='F'){REG(a);add(&o,"return float(r[%u]);",a);terminal=1;break;}if(!strchr("IZBCS",return_kind(sig)))goto fail;REG(a);add(&o,"return r[%u]|0;",a);terminal=1;break;
+   case 0x11:if(!reference_kind(return_kind(sig)))goto fail;REG(a);add(&o,"return r[%u]===0?null:r[%u];",a,a);terminal=1;break;
    case 0x12:lit=(int32_t)(a>>4);if(lit>=8)lit-=16;a&=15;REG(a);add(&o,"r[%u]=%d;",a,lit);break;
    case 0x13:lit=(int16_t)y;REG(a);add(&o,"r[%u]=%d;",a,lit);break;
    case 0x14:lit=(int32_t)((uint32_t)y|((uint32_t)z<<16));REG(a);add(&o,"r[%u]=%d;",a,lit);break;
@@ -368,12 +404,12 @@ failmsg:free(starts);*out=o;return 0;
 }
 
 static int compile_bundle(const void *image,size_t size,const char *cls,const char *name,const char *sig,
-                          const DexProperty *properties,size_t property_count,const DexSuspendPoint *point,char **js,char err[256]){
- Dex d={0};Bundle bundle={.properties=properties,.property_count=property_count,.suspend=point};Out out={0};*js=NULL;
- uint32_t entry=0,off=0,flags=0;unsigned argc=0;
+                          const DexProperty *properties,size_t property_count,const DexSuspendPoint *point,
+                          const DexHostBinding *bindings,size_t binding_count,unsigned stateless,char **js,char err[256]){
+ Dex d={0};Bundle bundle={.properties=properties,.property_count=property_count,.suspend=point,.bindings=bindings,.binding_count=binding_count};Out out={0};*js=NULL;
+ uint32_t entry=0,off=0,flags=0,root_type=0;unsigned argc=0;
  const char *why="Invalid DEX or unsupported entry method";
- if(!open_dex(&d,image,size)||d.nt>65536||d.nc>65535||!cls||!name||!sig||
-    !locate(&d,cls,name,sig,&off,&flags,&argc,&entry))goto fail;
+ if(binding_count>256||(binding_count&&!bindings)||!open_dex(&d,image,size)||d.nt>65536||d.nc>65535||d.nm>65536||!cls||!name||!sig)goto fail;
  d.classes=calloc(d.nt,sizeof(*d.classes));
  if(!d.classes)goto fail;
  for(unsigned i=0;i<d.nc;i++){
@@ -381,34 +417,43 @@ static int compile_bundle(const void *image,size_t size,const char *cls,const ch
   if(type>=d.nt||d.classes[type])goto fail;
   d.classes[type]=i+1;
  }
+ if(stateless){
+  if(!stateless_entry(&d,cls,name,sig,&root_type,&entry,&flags,&argc))goto fail;
+ }else if(!locate(&d,cls,name,sig,&off,&flags,&argc,&entry))goto fail;
  add(&out,"(function(...input){let fuel=100000;const m=Object.create(null);"
      "let scratch;function bits(v){if(!scratch)scratch=new DataView(new ArrayBuffer(4));scratch.setFloat32(0,v);return scratch.getInt32(0);}"
      "function float(v){if(!scratch)scratch=new DataView(new ArrayBuffer(4));scratch.setInt32(0,v);return scratch.getFloat32(0);}"
      "const isa=(v,t)=>!!(v&&Array.isArray(v.types)&&v.types.includes(t));"
-     "function fields(v,t){if(!isa(v,t))throw Error('DEX receiver');return v.fields;}");
+     "function fields(v,t){if(!isa(v,t))throw Error('DEX receiver');return v.fields;}"
+     "function fieldAccess(v,t){const f=fields(v,t);if(!f)throw Error('DEX source requires initialization');return f;}");
+ add(&out,DEX_RUNTIME_HELPERS);
+ if(stateless&&!emit_stateless_receiver(&d,&out,root_type))goto fail;
  if(point){
   const char *suffix="Lkotlin/coroutines/Continuation;)Ljava/lang/Object;";
   size_t len=strlen(sig),tail=strlen(suffix);
-  if(!point->owner||!point->method||len<tail||strcmp(sig+len-tail,suffix))goto fail;
+  if(!!point->owner!=!!point->method||len<tail||strcmp(sig+len-tail,suffix))goto fail;
   add(&out,"const root={},marker={},failure=Symbol(),endpoints=new Set();let pending;");
-  unsigned index=!(flags&8);
+  unsigned index=!(flags&8)&&!stateless;
   for(const char *p=sig+1;*p!=')';p++,index++){
-   if(*p=='L'){
-    const char *last=strchr(p,';');
-    if((size_t)(last-p+1)==strlen(point->owner)&&!memcmp(p,point->owner,last-p+1))
+   if(reference_kind(*p)){
+    const char *last=p+descriptor_len(p,0)-1;
+    if(point->owner&&(size_t)(last-p+1)==strlen(point->owner)&&!memcmp(p,point->owner,last-p+1))
      add(&out,"if(input[%u]!=null)endpoints.add(input[%u]);",index,index);
     p=last;
    }
   }
  }
+ unsigned entry_type=u16(d.b+d.mo+8*entry),entry_flags=flags;
+ if((entry_flags&8)&&!plan_init(&d,&bundle,entry_type)){why="Unsupported entry class initialization";goto fail;}
  enqueue(&bundle,entry);
+ /* The entry need not be first if its class initializer was queued. */
+ const char *entry_sig=sig;
+
  for(unsigned i=0;i<bundle.count;i++){
   unsigned id=bundle.ids[i];char descriptor[DESCRIPTOR_LIMIT];
-  if(i){
-   const uint8_t *m=d.b+d.mo+8*id;Member method;
-   if(!resolve(&d,u16(m),id,0,&method)||method.id!=id||!signature(&d,id,descriptor,&argc))goto fail;
-   sig=descriptor;off=method.code;flags=method.flags;
-  }
+  const uint8_t *m=d.b+d.mo+8*id;Member method;
+  if(!resolve(&d,u16(m),id,0,&method)||method.id!=id||!signature(&d,id,descriptor,&argc))goto fail;
+  sig=id==entry?entry_sig:descriptor;off=method.code;flags=method.flags;
   if(flags&(0x100|0x400|0x20|0x20000)){why="Unsupported native, abstract or synchronized method";goto fail;}
   if(!add(&out,"m[%u]=",id)||!emit_method(d,&bundle,&out,id,off,flags,argc,sig,err)){
    if(out.bad)goto fail;
@@ -416,6 +461,12 @@ static int compile_bundle(const void *image,size_t size,const char *cls,const ch
   }
   add(&out,";");
  }
+ for(unsigned i=0;i<bundle.init_count;i++){
+  InitClass *c=bundle.inits+i;
+  if(c->parent!=UINT32_MAX)add(&out,"parents[%u]=%u;",c->type,c->parent);
+  if(c->method!=UINT32_MAX)add(&out,"initializers[%u]=%u;",c->type,c->method);
+ }
+ if(entry_flags&8)add(&out,"init(%u);",entry_type);
  if(point){
   add(&out,"function step(v){if(v!==marker)return {done:true,value:v};"
       "if(!pending)throw Error('Missing suspension');const p=pending;pending=null;let used=false;"
@@ -424,8 +475,8 @@ static int compile_bundle(const void *image,size_t size,const char *cls,const ch
       "x=m[f.resumeId](f,x);if(x===marker)return step(x);f=f.parent;}"
       "if(x?.[failure])throw x.error;return step(x);}"
       "return {done:false,receiver:p.receiver,resume:advance,fail:e=>advance({[failure]:true,error:e})};}"
-      "return step(m[%u](...input,root));})",entry);
- }else add(&out,"return m[%u](...input);})",entry);
+      "return step(m[%u](%s...input,root));})",entry,stateless?"receiver,":"");
+ }else add(&out,"return m[%u](%s...input);})",entry,stateless?"receiver,":"");
  if(out.bad)goto fail;
  free(d.classes);*js=out.p;err[0]=0;return 0;
 fail:snprintf(err,256,"%s",out.bad?"AOT bundle size limit":why);free(out.p);free(d.classes);return -1;
@@ -433,12 +484,18 @@ fail:snprintf(err,256,"%s",out.bad?"AOT bundle size limit":why);free(out.p);free
 
 int dex_aot_compile_bound(const void *image,size_t size,const char *cls,const char *name,const char *sig,
                           const DexProperty *properties,size_t property_count,char **js,char err[256]){
- return compile_bundle(image,size,cls,name,sig,properties,property_count,NULL,js,err);
+ return compile_bundle(image,size,cls,name,sig,properties,property_count,NULL,NULL,0,0,js,err);
 }
 int dex_aot_compile_resumable(const void *image,size_t size,const char *cls,const char *name,const char *sig,
                              const DexSuspendPoint *point,char **js,char err[256]){
  if(!point){*js=NULL;snprintf(err,256,"Missing suspend point");return -1;}
- return compile_bundle(image,size,cls,name,sig,NULL,0,point,js,err);
+ return compile_bundle(image,size,cls,name,sig,NULL,0,point,NULL,0,0,js,err);
+}
+int dex_aot_compile_ex(const void *image,size_t size,const char *cls,const char *name,const char *sig,
+                       const DexAotOptions *options,char **js,char err[256]){
+ DexAotOptions empty={0};if(!options)options=&empty;
+ return compile_bundle(image,size,cls,name,sig,options->properties,options->property_count,
+                       options->suspend,options->bindings,options->binding_count,options->stateless_receiver,js,err);
 }
 int dex_aot_compile(const void *image,size_t size,const char *cls,const char *name,const char *sig,char **js,char err[256]){
  return dex_aot_compile_bound(image,size,cls,name,sig,NULL,0,js,err);

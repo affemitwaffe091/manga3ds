@@ -37,4 +37,28 @@ public class Calc {
  }
  public static int unsupportedInit(){return new WithInit().hashCode();}
  public static int recursive(int n){return n==0?1:n*recursive(n-1);}
+
+ static class InitBase {
+  static int base;
+  static { base=9; }
+ }
+ static class InitChild extends InitBase {
+  static int count;
+  static { count=base+2; }
+  static int next(){return ++count;}
+ }
+ public static int staticInit(){return InitChild.next()*100+InitChild.next();}
+ public static int arrayRoundTrip(int n){
+  int[] a=new int[n];a[0]=42;return a[0]+a.length;
+ }
+ static int readArray(int[] a){return a[1];}
+ public static int arrayCall(int n){int[] a=new int[n];a[1]=7;return readArray(a);}
+ public static int stringArray(int i){String[] a={"one","two","three"};return a[i].length();}
+ public static int arrayCast(){Object a=new String[]{"x"};return a instanceof Object[]?((Object[])a).length:0;}
+ public static class Source {
+  int state;
+  public int pure(){return 123;}
+  public int readState(){return state;}
+ }
+ public static final class ConcreteSource extends Source {}
 }

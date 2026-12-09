@@ -1,18 +1,20 @@
 #include "kei_prepare.h"
 #include "kei_apk.h"
 #include "kei_bindings.h"
+#include "kei_catalog.h"
 #include "runtime.h"
-#include <mbedtls/sha256.h>
+#include <mbedtls/md.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#define ABI_VERSION 2
+#define ABI_VERSION 3
 static const char *str(json_t *e,const char *k){return json_string_value(json_object_get(e,k));}
 static int cancelled(atomic_bool *c){return c&&atomic_load(c);}
 json_t *kei_prepare_bytes(json_t *meta,const void *bytes,size_t len,atomic_bool *cancel,char err[256]){
- apk_extension apk={0};char *fn[4]={0},*js=NULL,*result=NULL;json_t *values=NULL,*out=NULL;
+ apk_extension apk={0};char *fn[4]={0},*js=NULL,*result=NULL,*cat_expr=NULL;json_t *values=NULL,*out=NULL,*catalogue=NULL;
+ char cat_error[256]={0};
  const char *keys[]={"getName","getLang","getBaseUrl","getSupportsLatest"};
  const char *sigs[]={"()Ljava/lang/String;","()Ljava/lang/String;","()Ljava/lang/String;","()Z"};
  if(!kei_entry_valid(meta)){snprintf(err,256,"Invalid Keiyoushi metadata");return NULL;}
@@ -24,16 +26,20 @@ json_t *kei_prepare_bytes(json_t *meta,const void *bytes,size_t len,atomic_bool 
  size_t cap=200;
  for(unsigned i=0;i<4;i++){
   if(cancelled(cancel)){snprintf(err,256,"Cancelled");goto done;}
-  char detail[256];if(dex_aot_compile_bound(apk.dex,apk.dex_size,apk.entry_class,keys[i],sigs[i],kei_chapter_properties,KEI_CHAPTER_PROPERTY_COUNT,&fn[i],detail)){
+  DexAotOptions opts={.properties=kei_chapter_properties,.property_count=KEI_CHAPTER_PROPERTY_COUNT,.stateless_receiver=1};
+  char detail[256];if(dex_aot_compile_ex(apk.dex,apk.dex_size,apk.entry_class,keys[i],sigs[i],&opts,&fn[i],detail)){
    snprintf(err,256,"%.32s: %.210s",keys[i],detail);goto done;}
   cap+=strlen(fn[i]);
  }
  if(cap>1024*1024||!(js=malloc(cap))){snprintf(err,256,"AOT bundle memory limit");goto done;}
- int n=snprintf(js,cap,"JSON.stringify({name:(%s)(null),lang:(%s)(null),baseUrl:(%s)(null),latest:(%s)(null)})",fn[0],fn[1],fn[2],fn[3]);
+ int n=snprintf(js,cap,"JSON.stringify({name:(%s)(),lang:(%s)(),baseUrl:(%s)(),latest:(%s)()})",fn[0],fn[1],fn[2],fn[3]);
  if(n<0||(size_t)n>=cap){snprintf(err,256,"AOT bundle limit");goto done;}
- /* Extraction and per-method buffers are dead before QuickJS allocates its heap. */
- free(apk.dex);apk.dex=NULL;apk.dex_size=0;
+ /* Compile the optional first-page probe while the authenticated DEX is
+  * present. Release the per-method and DEX buffers before allocating JS. */
  for(unsigned i=0;i<4;i++){free(fn[i]);fn[i]=NULL;}
+ if(cancelled(cancel)){snprintf(err,256,"Cancelled");goto done;}
+ kei_catalog_compile(&apk,&cat_expr,cat_error);
+ free(apk.dex);apk.dex=NULL;apk.dex_size=0;
  if(runtime_eval_pure(js,n,cancel,&result,err))goto done;
  json_error_t je;values=json_loads(result,JSON_REJECT_DUPLICATES,&je);
  const char *name=str(values,"name"),*lang=str(values,"lang"),*base=str(values,"baseUrl");
@@ -42,12 +48,22 @@ json_t *kei_prepare_bytes(json_t *meta,const void *bytes,size_t len,atomic_bool 
     !json_is_integer(latest)||(json_integer_value(latest)!=0&&json_integer_value(latest)!=1)){
   snprintf(err,256,"Converted getters do not match registry metadata");goto done;
  }
- unsigned char hash[32];if(mbedtls_sha256_ret(bytes,len,hash,0)){snprintf(err,256,"APK digest failed");goto done;}
+ free(result);result=NULL;
+ if(cat_expr)catalogue=kei_catalog_eval(cat_expr,cancel,cat_error);
+ free(cat_expr);cat_expr=NULL;
+ if(cancelled(cancel)){snprintf(err,256,"Cancelled");goto done;}
+ unsigned char hash[32];const mbedtls_md_info_t *md=mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+ if(!md||mbedtls_md(md,bytes,len,hash)){snprintf(err,256,"APK digest failed");goto done;}
  char hex[65];for(unsigned i=0;i<32;i++)snprintf(hex+2*i,3,"%02x",hash[i]);
- out=json_pack("{s:i,s:s,s:s,s:s,s:O,s:O,s:s,s:b}","abi",ABI_VERSION,"state","metadata-only",
+ out=json_pack("{s:i,s:s,s:s,s:s,s:O,s:O,s:s,s:b}","abi",ABI_VERSION,"state",catalogue?"catalogue-probe":"metadata-only",
     "entryClass",apk.entry_class,"sha256",hex,"meta",meta,"values",values,"generated",js,"readerSupported",0);
+ if(out&&(json_object_set_new(out,"catalogueSupported",json_boolean(catalogue!=NULL))||
+          (catalogue?json_object_set(out,"catalogue",catalogue):
+            json_object_set_new(out,"catalogueError",json_string(cat_error[0]?cat_error:"Unsupported catalogue"))))){
+  json_decref(out);out=NULL;
+ }
  if(!out)snprintf(err,256,"AOT record allocation");else err[0]=0;
-done:json_decref(values);free(js);free(result);for(unsigned i=0;i<4;i++)free(fn[i]);apk_extension_close(&apk);return out;
+done:json_decref(catalogue);json_decref(values);free(cat_expr);free(js);free(result);for(unsigned i=0;i<4;i++)free(fn[i]);apk_extension_close(&apk);return out;
 }
 static int save(const char *dir,json_t *meta,json_t *record,char err[256]){
  char path[512],tmp[520];int n=snprintf(path,sizeof path,"%s/%s-%lld.json",dir,str(meta,"pkg"),(long long)json_integer_value(json_object_get(meta,"code")));

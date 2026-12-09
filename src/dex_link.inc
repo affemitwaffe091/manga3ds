@@ -3,7 +3,13 @@
 #define METHOD_LIMIT 96
 #define HIERARCHY_LIMIT 48
 #define DESCRIPTOR_LIMIT 1024
-typedef struct {unsigned ids[METHOD_LIMIT],count;unsigned work;const DexProperty *properties;size_t property_count;const DexSuspendPoint *suspend;} Bundle;
+typedef struct {uint32_t type,parent,method;unsigned planning;} InitClass;
+typedef struct {
+ unsigned ids[METHOD_LIMIT],count,work;
+ const DexProperty *properties;size_t property_count;const DexSuspendPoint *suspend;
+ const DexHostBinding *bindings;size_t binding_count;
+ InitClass inits[METHOD_LIMIT];unsigned init_count;
+} Bundle;
 
 static const uint8_t *class_def(const Dex *d,unsigned type){
  if(type>=d->nt||!d->classes[type])return NULL;
@@ -22,12 +28,12 @@ typedef struct {unsigned id,flags,code;} Member;
 static int declared(const Dex *d,const uint8_t *cls,unsigned ref,int field,Member *out,int *initializer){
  size_t p=u32(cls+24);
  if(!p)return 0;
- unsigned count[4],found=0;
+ uint32_t count[4];unsigned found=0;
  for(unsigned i=0;i<4;i++)if(!leb(d,&p,&count[i])||count[i]>65536)return -1;
  for(unsigned group=0;group<4;group++){
   unsigned id=0;
   for(unsigned i=0;i<count[group];i++){
-   unsigned delta,flags,code=0;
+   uint32_t delta,flags,code=0;
    if(!leb(d,&p,&delta)||delta>UINT32_MAX-id||(i&&!delta)||!leb(d,&p,&flags))return -1;
    id+=delta;
    int is_field=group<2;
@@ -56,6 +62,45 @@ static int resolve(const Dex *d,unsigned type,unsigned ref,int field,Member *out
  return 0;
 }
 
+/* Resolve the public instance entry from the actual manifest class.
+ * Do not skip an overriding abstract or malformed declaration. */
+static int stateless_entry(const Dex *d,const char *cls,const char *name,const char *sig,
+                           uint32_t *root,uint32_t *entry,uint32_t *flags,unsigned *argc){
+ unsigned type=UINT32_MAX;
+ for(unsigned i=0;i<d->nt;i++)if(type_eq(d,i,cls)){
+  if(type!=UINT32_MAX)return 0;type=i;
+ }
+ const uint8_t *start=class_def(d,type);
+ if(!start||(u32(start+4)&0x600)||name[0]=='<')return 0;
+ *root=type;
+ for(unsigned depth=0;depth<HIERARCHY_LIMIT;depth++){
+  const uint8_t *c=class_def(d,type);if(!c)return 0;
+  for(unsigned i=0;i<d->nm;i++){
+   const uint8_t *m=d->b+d->mo+8*i;unsigned n;
+   if(u16(m)!=type||!eq(d,u32(m+4),name)||!proto(d,u16(m+2),sig,&n))continue;
+   Member member;int status=declared(d,c,i,0,&member,NULL);
+   if(status<0)return 0;if(!status)continue;
+   if(!(member.flags&1)||(member.flags&(2|8|0x400))||!member.code)return 0;
+   *entry=member.id;*flags=member.flags;*argc=n;return 1;
+  }
+  type=u32(c+8);
+ }
+ return 0;
+}
+static int emit_stateless_receiver(const Dex *d,Out *out,unsigned type){
+ if(!add(out,"const receiver={types:["))return 0;
+ unsigned seen[HIERARCHY_LIMIT],count=0;
+ for(;count<HIERARCHY_LIMIT;count++){
+  if(type>=d->nt)return 0;
+  for(unsigned i=0;i<count;i++)if(seen[i]==type)return 0;
+  seen[count]=type;
+  if(!add(out,"%s%u",count?",":"",type))return 0;
+  const uint8_t *cls=class_def(d,type);
+  if(!cls)return add(out,"],fields:null};");
+  type=u32(cls+8);
+ }
+ return 0;
+}
 static int extends_type(const Dex *d,unsigned child,unsigned parent){
  for(unsigned i=0;i<HIERARCHY_LIMIT;i++){
   if(child==parent)return 1;
@@ -66,31 +111,146 @@ static int extends_type(const Dex *d,unsigned child,unsigned parent){
  return 0;
 }
 
-/* Static storage and class initializers are not yet lowered. Reject an
- * active use when initialization could have observable effects. */
+/* Plan class initialization along the APK superclass chain. Reject encoded
+ * static values and external superclass initialization unless modeled. */
+static int plan_init(const Dex *d,Bundle *b,unsigned type){
+ if(type_eq(d,type,"Ljava/lang/Object;")||type_eq(d,type,"Ljava/lang/Enum;")||
+    (b->suspend&&type_eq(d,type,"Lkotlin/coroutines/jvm/internal/ContinuationImpl;")))return 1;
+ const uint8_t *cls=class_def(d,type);
+ if(!cls||u32(cls+28)||u32(cls+12))return 0;
+ for(unsigned i=0;i<b->init_count;i++)if(b->inits[i].type==type)return !b->inits[i].planning;
+ if(b->init_count==METHOD_LIMIT)return 0;
+ unsigned index=b->init_count++;
+ InitClass *in=b->inits+index;
+ *in=(InitClass){type,UINT32_MAX,UINT32_MAX,1};
+ unsigned parent=u32(cls+8);
+ if(!plan_init(d,b,parent))return 0;
+ if(class_def(d,parent))in->parent=parent;
+ int has=0;if(declared(d,cls,0,0,NULL,&has)<0)return 0;
+ if(has){
+  for(unsigned i=0;i<d->nm;i++){
+   const uint8_t *m=d->b+d->mo+8*i;unsigned n;
+   if(u16(m)==type&&eq(d,u32(m+4),"<clinit>")&&proto(d,u16(m+2),"()V",&n)){
+    Member f;
+    if(in->method!=UINT32_MAX||declared(d,cls,i,0,&f,NULL)!=1||!(f.flags&8)||!f.code||!enqueue(b,i))return 0;
+    in->method=i;
+   }
+  }
+  if(in->method==UINT32_MAX)return 0;
+ }
+ in->planning=0;return 1;
+}
+static const DexHostBinding *host_binding(const Dex *d,const Bundle *b,unsigned kind,unsigned owner,
+                                        uint32_t member,const char *sig){
+ for(size_t i=0;i<b->binding_count;i++){
+  const DexHostBinding *h=b->bindings+i;
+  if(h->kind==kind&&h->owner&&h->function&&type_eq(d,owner,h->owner)&&
+     (member==UINT32_MAX?!h->member:h->member&&eq(d,member,h->member))&&
+     (sig?h->signature&&!strcmp(sig,h->signature):!h->signature))return h;
+ }
+ return NULL;
+}
 static int plain_class(const Dex *d,unsigned type,Out *lineage,int coroutine){
  for(unsigned depth=0;depth<HIERARCHY_LIMIT;depth++){
   if(lineage&&!add(lineage,"%s%u",depth?",":"",type))return 0;
-  if(type_eq(d,type,"Ljava/lang/Object;"))return 1;
+  if(type_eq(d,type,"Ljava/lang/Object;")||type_eq(d,type,"Ljava/lang/Enum;"))return 1;
   if(coroutine&&type_eq(d,type,"Lkotlin/coroutines/jvm/internal/ContinuationImpl;"))return 1;
   const uint8_t *cls=class_def(d,type);
-  int initializer=0;
-  if(!cls||u32(cls+12)||declared(d,cls,0,0,NULL,&initializer)<0||initializer)return 0;
+  if(!cls||u32(cls+12))return 0;
   type=u32(cls+8);
  }
  return 0;
 }
-
 static int emit_new(const Dex *d,Bundle *b,Out *out,unsigned dest,unsigned type){
  if(b->suspend&&type_eq(d,type,"Ljava/lang/IllegalStateException;"))
   return add(out,"r[%u]=new Error();",dest);
  if(type_eq(d,type,"Ljava/lang/StringBuilder;"))
   return add(out,"r[%u]={builder:true,text:null};",dest);
+ if(!class_def(d,type)){
+  const DexHostBinding *h=host_binding(d,b,DEX_HOST_NEW,type,UINT32_MAX,NULL);
+  return h&&add(out,"r[%u]=(%s)();",dest,h->function);
+ }
  const uint8_t *cls=class_def(d,type);
- if(!cls||(u32(cls+4)&0x600))return 0;
- return add(out,"r[%u]={types:[",dest)&&plain_class(d,type,out,b->suspend!=NULL)&&add(out,"],fields:Object.create(null)};");
+ if(!cls||(u32(cls+4)&0x600)||!plan_init(d,b,type))return 0;
+ return add(out,"init(%u);r[%u]={types:[",type,dest)&&plain_class(d,type,out,b->suspend!=NULL)&&add(out,"],fields:Object.create(null)};");
 }
-
+/* One-dimensional int and reference arrays. The type ID and element type
+ * are derived from DEX, never from JS supplied by the extension. */
+static int array_type(const Dex *d,unsigned type,unsigned *kind,unsigned *component){
+ size_t n;uint32_t units;
+ const uint8_t *s=string(d,type_string(d,type),&n,&units);
+ if(!s||n<2||s[0]!='[')return 0;
+ if(n==2&&s[1]=='I'){*kind=0;*component=type;return 1;}
+ if(s[1]!='L'||s[n-1]!=';')return 0;
+ for(unsigned i=0;i<d->nt;i++){
+  size_t len;uint32_t u;
+  const uint8_t *t=string(d,type_string(d,i),&len,&u);
+  if(!t||len!=n-1||memcmp(t,s+1,len))continue;
+  *component=i;
+  if(type_eq(d,i,"Ljava/lang/String;"))*kind=1;
+  else if(type_eq(d,i,"Ljava/lang/Object;"))*kind=2;
+  else if(type_eq(d,i,"Ljava/lang/Enum;"))*kind=4;
+  else if(class_def(d,i))*kind=3;
+  else return 0;
+  return 1;
+ }
+ return 0;
+}
+static int emit_array_new(const Dex *d,Out *o,unsigned a,unsigned len,unsigned type){
+ unsigned kind,component;
+ return array_type(d,type,&kind,&component)&&add(o,"r[%u]=makeArray(%u,%u,r[%u]|0);",a,kind,component,len);
+}
+static int emit_array_filled(const Dex *d,Out *o,const uint8_t *ins,unsigned regs,unsigned outs,unsigned w){
+ unsigned kind,component,type=u16(ins+2),packed=u16(ins+4),ranged=ins[0]==0x25;
+ unsigned count=ranged?ins[1]:ins[1]>>4;
+ /* filled-new-array has its own register operands, not an invoke frame. */
+ (void)outs;
+ if((!ranged&&count>5)||!array_type(d,type,&kind,&component)||
+    (w!=3&&w!=4)||(w==4&&(ins[6]!=0x0c||ins[7]>=regs)))return 0;
+ add(o,"{const a=makeArray(%u,%u,%u);",kind,component,count);
+ for(unsigned i=0;i<count;i++){
+  unsigned r=ranged?packed+i:i==4?ins[1]&15:(packed>>(4*i))&15;
+  if(r>=regs)return 0;
+  add(o,"arrSet(a,%u,r[%u],%u);",i,r,kind!=0);
+ }
+ if(w==4)add(o,"r[%u]=a;",ins[7]);
+ return add(o,"}");
+}
+static int emit_host_cast(const Dex *d,const Bundle *b,Out *o,unsigned op,unsigned a,unsigned value,unsigned type){
+ unsigned kind,component;
+ if(array_type(d,type,&kind,&component)){
+  add(o,"{const v=r[%u];const meta=arrays.get(v);const ok=!!meta&&(meta.kind===%u&&meta.type===%u||%u===2&&meta.kind!==0);",value,kind,component,kind);
+  return op==0x20?add(o,"r[%u]=Number(ok);}",a):add(o,"if(v!==0&&!ok)throw Error('DEX array cast');}");
+ }
+ const DexHostBinding *h=host_binding(d,b,DEX_HOST_CAST,type,UINT32_MAX,NULL);
+ if(!h)return 0;
+ if(op==0x20)return add(o,"r[%u]=Number((%s)(r[%u]));",a,h->function,value);
+ return add(o,"if(r[%u]!==0&&!(%s)(r[%u]))throw Error('DEX host cast');",a,h->function,value);
+}
+static int emit_static(const Dex *d,Bundle *b,Out *o,unsigned op,unsigned reg,unsigned ref){
+ if(ref>=d->nf)return 0;
+ const uint8_t *f=d->b+d->fo+8*ref;unsigned owner=u16(f),type=u16(f+2),kind=(op-0x60)%7;
+ size_t n;uint32_t units;
+ const uint8_t *desc=string(d,type_string(d,type),&n,&units);
+ static const char *const types[]={"I",NULL,NULL,"Z","B","C","S"};
+ if(!desc||!n||kind==1||(kind==2?(desc[0]!='L'&&desc[0]!='['):
+    (!type_eq(d,type,types[kind])&&(kind!=0||!type_eq(d,type,"F")))))return 0;
+ if(!class_def(d,owner)){
+  if(op>=0x67||n>=DESCRIPTOR_LIMIT)return 0;
+  char sig[DESCRIPTOR_LIMIT];memcpy(sig,desc,n);sig[n]=0;
+  const DexHostBinding *h=host_binding(d,b,DEX_HOST_SGET,owner,u32(f+4),sig);
+  return h&&add(o,"r[%u]=(%s)()??0;",reg,h->function);
+ }
+ Member m;
+ if(!resolve(d,owner,ref,1,&m)||!(m.flags&8)||(m.flags&0x40))return 0;
+ unsigned declared_owner=u16(d->b+d->fo+8*m.id);
+ if(!plan_init(d,b,declared_owner))return 0;
+ add(o,"init(%u);",declared_owner);
+ if(op<0x67)return add(o,"r[%u]=statics[%u]??0;",reg,m.id);
+ static const char *const fmt[]={"statics[%u]=r[%u]|0;",NULL,"statics[%u]=r[%u];","statics[%u]=r[%u]&1;",
+   "statics[%u]=(r[%u]<<24)>>24;","statics[%u]=r[%u]&65535;","statics[%u]=(r[%u]<<16)>>16;"};
+ return add(o,fmt[kind],m.id,reg);
+}
 static int emit_field(const Dex *d,Out *out,unsigned op,unsigned value,unsigned obj,unsigned ref,unsigned regs){
  if(ref>=d->nf)return 0;
  const uint8_t *f=d->b+d->fo+8*ref;
@@ -100,9 +260,9 @@ static int emit_field(const Dex *d,Out *out,unsigned op,unsigned value,unsigned 
  static const char *const types[]={"I","J",NULL,"Z","B","C","S"};
  size_t len;uint32_t units;
  const uint8_t *desc=string(d,type_string(d,type),&len,&units);
- if(!desc||!len||(kind==2?desc[0]!='L':(!type_eq(d,type,types[kind])&&(kind!=0||!type_eq(d,type,"F")))))return 0;
+ if(!desc||!len||(kind==2?(desc[0]!='L'&&desc[0]!='['):(!type_eq(d,type,types[kind])&&(kind!=0||!type_eq(d,type,"F")))))return 0;
  if(kind==1&&value+1>=regs)return 0;
- add(out,"{const f=fields(r[%u],%u);",obj,owner);
+ add(out,"{const f=fieldAccess(r[%u],%u);",obj,owner);
  unsigned id=member.id;
  if(op<0x59){
   if(kind==1)add(out,"const v=f[%u];r[%u]=v?v[0]:0;r[%u]=v?v[1]:0;",id,value,value+1);
@@ -120,8 +280,8 @@ static int append_type(const Dex *d,unsigned type,char **pos,char *end){
  size_t n;uint32_t units;
  const uint8_t *str=string(d,type_string(d,type),&n,&units);
  if(!str||!n||n>=(size_t)(end-*pos))return 0;
- if(n==1){if(!strchr("IFZBCSJV",*str))return 0;}
- else if(n<3||str[0]!='L'||str[n-1]!=';'||memchr(str,';',n-1))return 0;
+ /* DEX strings are NUL terminated by string(). */
+ if(descriptor_len((const char*)str,1)!=n)return 0;
  memcpy(*pos,str,n);*pos+=n;return 1;
 }
 static int signature(const Dex *d,unsigned id,char buf[DESCRIPTOR_LIMIT],unsigned *argc){
@@ -169,6 +329,31 @@ static int emit_property(const Dex *d,const Bundle *b,Out *out,unsigned owner,un
  return 0;
 }
 
+static int call_arguments(Out *o,const char *sig,unsigned kind,const unsigned *args,unsigned words){
+ unsigned index=0;
+ if(kind!=3){add(o,"r[%u]",args[0]);index++;}
+ for(const char *p=sig+1;*p!=')';p++){
+  if(index>=words)return 0;
+  if(index)add(o,",");
+  if(*p=='J'){
+   if(index+1>=words||args[index]+1!=args[index+1])return 0;
+   add(o,"((BigInt(r[%u]|0)<<32n)|BigInt(r[%u]>>>0))",args[index+1],args[index]);
+   index+=2;
+  }else{
+   add(o,*p=='F'?"float(r[%u])":"r[%u]",args[index++]);
+   if(reference_kind(*p))p+=descriptor_len(p,0)-1;
+  }
+ }
+ return index==words&&add(o,");");
+}
+static int call_result(Out *o,const char *sig,const uint8_t *ins,unsigned regs,unsigned w){
+ if(w!=4)return 1;
+ unsigned dst=ins[7];char ret=return_kind(sig);
+ unsigned expected=ret=='J'?0x0b:reference_kind(ret)?0x0c:0x0a;
+ if(ret=='V'||ins[6]!=expected||dst>=regs||(ret=='J'&&dst+1>=regs))return 0;
+ if(ret=='J')return add(o,"r[%u]=Number(BigInt.asIntN(32,v));r[%u]=Number(BigInt.asIntN(32,v>>32n));",dst,dst+1);
+ return add(o,ret=='F'?"r[%u]=bits(v);":"r[%u]=v??0;",dst);
+}
 static int emit_call(const Dex *d,Bundle *b,Out *out,unsigned caller,const uint8_t *ins,
                      unsigned regs,unsigned outs,unsigned width){
  unsigned ref=u16(ins+2),packed=u16(ins+4);
@@ -187,7 +372,7 @@ static int emit_call(const Dex *d,Bundle *b,Out *out,unsigned caller,const uint8
  const uint8_t *m=d->b+d->mo+8*ref;
  unsigned owner=u16(m),name=u32(m+4);
  if(b->suspend){
-  if(kind==4&&words==2&&type_eq(d,owner,b->suspend->owner)&&eq(d,name,b->suspend->method)&&
+  if(b->suspend->owner&&kind==4&&words==2&&type_eq(d,owner,b->suspend->owner)&&eq(d,name,b->suspend->method)&&
      !strcmp(sig,"(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;")){
    if(width!=4||ins[6]!=0x0c||ins[7]>=regs)return 0;
    return add(out,"if(!endpoints.has(r[%u])||pending)throw Error('DEX suspend receiver');"
@@ -210,6 +395,24 @@ static int emit_call(const Dex *d,Bundle *b,Out *out,unsigned caller,const uint8
      return enqueue(b,i)&&add(out,"r[%u].parent=r[%u];r[%u].resumeId=%u;",args[0],args[1],args[0],i);
    }
    return 0;
+  }
+ }
+ if(type_eq(d,owner,"Ljava/lang/Enum;")){
+  if(kind==2&&words==3&&width==3&&eq(d,name,"<init>")&&!strcmp(sig,"(Ljava/lang/String;I)V"))
+   return add(out,"{const v=r[%u],n=r[%u],ord=r[%u];fields(v,%u);if(enums.has(v)||typeof n!=='string'||!Number.isInteger(ord)||ord<0)throw Error('DEX enum');enums.set(v,{name:n,ordinal:ord});}",args[0],args[1],args[2],owner);
+  if(kind==0&&words==1&&eq(d,name,"ordinal")&&!strcmp(sig,"()I")){
+   if(width==4&&(ins[6]!=0x0a||ins[7]>=regs))return 0;
+   if(width==4)return add(out,"r[%u]=enumOrdinal(r[%u]);",ins[7],args[0]);
+   return add(out,"enumOrdinal(r[%u]);",args[0]);
+  }
+ }
+ /* Application-controlled exact external descriptor bindings. */
+ if(!class_def(d,owner)){
+  const DexHostBinding *h=host_binding(d,b,kind,owner,name,sig);
+  if(h){
+   if(!add(out,"{const v=(%s)(",h->function)||!call_arguments(out,sig,kind,args,words)||
+      !call_result(out,sig,ins,regs,width))return 0;
+   return add(out,"}");
   }
  }
  if(type_eq(d,owner,"Ljava/lang/StringBuilder;")){
@@ -247,7 +450,10 @@ static int emit_call(const Dex *d,Bundle *b,Out *out,unsigned caller,const uint8
   if(!resolve(d,start,ref,0,&target)||!!(target.flags&8)!=(kind==3))return 0;
  }
  if(kind==2&&target.id!=ref)return 0;
- if(kind==3&&owner!=caller_type&&!plain_class(d,owner,NULL,b->suspend!=NULL))return 0;
+ if(kind==3){
+  unsigned declared_owner=u16(d->b+d->mo+8*target.id);
+  if(!plan_init(d,b,declared_owner)||!add(out,"init(%u);",declared_owner))return 0;
+ }
  if((kind==0||kind==1)&&(target.flags&(2|0x10000)))return 0;
  if(kind==2&&!(target.flags&(2|0x10000)))return 0;
  if(kind==3&&eq(d,name,"<clinit>"))return 0;
@@ -273,29 +479,6 @@ static int emit_call(const Dex *d,Bundle *b,Out *out,unsigned caller,const uint8
   add(out,"const fn=m[%u];",target.id);
  }
  add(out,"const v=fn(");
- unsigned index=0;
- if(kind!=3){add(out,"r[%u]",args[0]);index++;}
- const char *p=sig+1;
- while(*p!=')'){
-  if(index>=words)return 0;
-  if(index)add(out,",");
-  if(*p=='J'){
-   if(index+1>=words||args[index]+1!=args[index+1])return 0;
-   add(out,"((BigInt(r[%u]|0)<<32n)|BigInt(r[%u]>>>0))",args[index+1],args[index]);
-   index+=2;
-  }else{
-   add(out,*p=='F'?"float(r[%u])":"r[%u]",args[index++]);if(*p=='L')p=strchr(p,';');
-  }
-  p++;
- }
- if(index!=words)return 0;
- add(out,");");
- if(width==4){
-  unsigned dst=ins[7];char ret=p[1];
-  unsigned expected=ret=='J'?0x0b:ret=='L'?0x0c:0x0a;
-  if(ret=='V'||ins[6]!=expected||dst>=regs||(ret=='J'&&dst+1>=regs))return 0;
-  if(ret=='J')add(out,"r[%u]=Number(BigInt.asIntN(32,v));r[%u]=Number(BigInt.asIntN(32,v>>32n));",dst,dst+1);
-  else add(out,ret=='F'?"r[%u]=bits(v);":"r[%u]=v??0;",dst);
- }
+ if(!call_arguments(out,sig,kind,args,words)||!call_result(out,sig,ins,regs,width))return 0;
  return add(out,"}");
 }
