@@ -319,3 +319,13 @@ Physical N3DS verification (2026-12-09):
   converted operations; per-request network timeouts still cap at 60
   seconds and cancellation remains available. The host live regression
   also passes with this change.
+* After the CPU/deadline change, the main archive successfully completed on
+  the physical N3DS: the chapter list displayed 1/1000, starting with
+  "#1000: Reality Bites: Part Nine". The runtime trace reported 13,481,710
+  bytes of QuickJS allocation and 17,374,520 bytes of total heap used at
+  the end of archive evaluation (not peak usage). The archive was ready
+  by the screenshot taken roughly 45 seconds after the request. Opening
+  chapter 1000 returned one page, and the actual console displayed the
+  1008x2863 comic image. The final CIA was installed and left in the reader.
+  A repeat diagnostic cache save can still warn on FAT, but has no effect
+  on the live session.
