@@ -110,3 +110,31 @@ the original German Nintendo keyboard; entering "en" and confirming
 returned to the registry with 228 matching entries. No new crash dump
 was generated during this test. Manga search shares the same keyboard
 function, but was not separately exercised in this test.
+
+## Page download performance
+
+Keiyoushi reader image requests can use three concurrent bounded HTTP
+range transfers for the remaining bytes after a 64 KiB probe. All parts
+must agree with the original strong ETag and exact Content-Range; the
+ordinary GET remains the fallback for unsupported servers or invalid
+parts. TLS validation, public IPv4 restrictions, cancellation and size
+limits remain enabled. The per-reader connection pool is reused.
+The page list prefetches the selected page after a short selection delay,
+and returning from the reader preserves the displayed page in memory.
+JPEG decoding writes directly into its final RGB buffer when no scaling
+is needed. No resolution limit was reduced.
+
+Physical New 3DS sample, MANGA Plus Creators, 2026-12-09:
+
+| Page | Bytes | Single GET total | Range download total |
+| --- | ---: | ---: | ---: |
+| 7 | 565076 | 22468 ms | 13666 ms |
+| 8 | 435349 | 17166 ms | 7812 ms |
+
+These are individual live timings, not controlled throughput guarantees.
+The measured JPEG decode time was about 170-192 ms. SOC reported an
+8192-byte TCP receive buffer and rejected an attempt to enlarge it;
+that unsupported setting is not applied in the final downloader.
+The range-assembled page was byte-identical to an ordinary GET in the
+host test (tests/net-image-test.c). Prefetch and rendering were tested
+on the New 3DS.

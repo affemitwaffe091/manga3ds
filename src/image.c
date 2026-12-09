@@ -32,7 +32,17 @@ static int alloc_image(MangaImage *im,unsigned w,unsigned h){
 static void sample_row(MangaImage *im,const uint8_t *row,unsigned sw,unsigned sh,unsigned sy,unsigned *next){
  while(*next<im->h&&(uint64_t)(*next)*sh/im->h==sy){
   uint8_t *dst=im->rgb+(size_t)(*next)*im->w*3;
-  for(unsigned x=0;x<im->w;x++){unsigned sx=(unsigned)((uint64_t)x*sw/im->w);memcpy(dst+3*x,row+3*sx,3);}
+  if(sw==im->w)memcpy(dst,row,(size_t)sw*3);
+  else{
+   /* Incremental nearest-neighbour mapping, identical to floor(x*sw/w).
+    * Avoid 64-bit division per pixel on ARM11. */
+   unsigned sx=0,rem=0,step=sw/im->w,extra=sw%im->w;
+   for(unsigned x=0;x<im->w;x++){
+    const uint8_t *p=row+3*sx;
+    dst[3*x]=p[0];dst[3*x+1]=p[1];dst[3*x+2]=p[2];
+    sx+=step;rem+=extra;if(rem>=im->w){rem-=im->w;sx++;}
+   }
+  }
   ++*next;
  }
 }
@@ -54,8 +64,18 @@ static int decode_jpeg(const uint8_t *src,size_t len,MangaImageLimit l,MangaImag
  jpeg_start_decompress(&s->d);
  unsigned sw=s->d.output_width,sh=s->d.output_height;
  if(!source_ok(sw,sh)||s->d.output_components!=3||alloc_image(&s->im,w,h)){fail(err,"JPEG output allocation");goto done;}
- s->row=malloc((size_t)sw*3);if(!s->row){fail(err,"JPEG row allocation");goto done;}
- unsigned next=0;while(s->d.output_scanline<sh){unsigned y=s->d.output_scanline;JSAMPROW row=s->row;if(jpeg_read_scanlines(&s->d,&row,1)!=1){fail(err,"JPEG scanline");goto done;}sample_row(&s->im,s->row,sw,sh,y,&next);}
+ unsigned next=0;
+ if(sw==w&&sh==h){
+  /* Decode straight into the final image; no row copies or resampling. */
+  while(s->d.output_scanline<sh){
+   JSAMPROW row=s->im.rgb+(size_t)s->d.output_scanline*sw*3;
+   if(jpeg_read_scanlines(&s->d,&row,1)!=1){fail(err,"JPEG scanline");goto done;}
+  }
+  next=h;
+ }else{
+  s->row=malloc((size_t)sw*3);if(!s->row){fail(err,"JPEG row allocation");goto done;}
+  while(s->d.output_scanline<sh){unsigned y=s->d.output_scanline;JSAMPROW row=s->row;if(jpeg_read_scanlines(&s->d,&row,1)!=1){fail(err,"JPEG scanline");goto done;}sample_row(&s->im,s->row,sw,sh,y,&next);}
+ }
  if(next!=h||!jpeg_finish_decompress(&s->d)){fail(err,"JPEG incomplete");goto done;}
  *out=s->im;memset(&s->im,0,sizeof(s->im));rc=0;
  done:if(s->created)jpeg_destroy_decompress(&s->d);free(s->row);manga_image_free(&s->im);free(s);return rc;

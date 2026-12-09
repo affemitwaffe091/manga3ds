@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-struct KeiReader{char *catalogue,*chapter,*page,*image;bool newer,text_pages,one_based_pages;AotRuntime *runtime;CURL *connection;};
+struct KeiReader{char *catalogue,*chapter,*page,*image;bool newer,text_pages,one_based_pages;AotRuntime *runtime;CURL *connection;CURLM *image_pool;};
 static const char *str(json_t *j,const char *key){return json_string_value(json_object_get(j,key));}
 static int hash_matches(const void *p,size_t n,const char *expected){
  const mbedtls_md_info_t *md=mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
@@ -44,7 +44,7 @@ static const FactoryCatalogueProfile *factory_profile(const apk_extension *apk,c
 bool kei_factory_catalogue_available(const apk_extension *apk,const char *hex){
  return factory_profile(apk,hex)!=NULL;
 }
-void kei_reader_close(KeiReader *r){if(r){runtime_aot_close(r->runtime);if(r->connection)curl_easy_cleanup(r->connection);free(r->catalogue);free(r->chapter);free(r->page);free(r->image);free(r);}}
+void kei_reader_close(KeiReader *r){if(r){runtime_aot_close(r->runtime);if(r->connection)curl_easy_cleanup(r->connection);if(r->image_pool)curl_multi_cleanup(r->image_pool);free(r->catalogue);free(r->chapter);free(r->page);free(r->image);free(r);}}
 KeiReader *kei_reader_compile(const apk_extension *apk,const char *archive_hash,bool newer,char err[256]){
  if(!newer){snprintf(err,256,"Converted reading requires a New 3DS for now");return NULL;}
  const KeiReaderProfile *profile=NULL;
@@ -234,7 +234,7 @@ int kei_reader_image(KeiReader *r,json_t *page,atomic_bool *cancel,unsigned char
   headers[n++]=(Header){(char*)k,(char*)s};
  }
  NetBudget budget={cancel,net_now()+75000,0,0,&r->connection};Response res={0};char detail[160];
- if(net_request(&budget,url,"GET",NULL,0,headers,n,&res,detail)){snprintf(err,256,"%s",detail);goto done;}
+ if(net_image_request(&budget,&r->image_pool,url,headers,n,&res,detail)){snprintf(err,256,"%s",detail);goto done;}
  if(res.status!=200||!res.len){snprintf(err,256,"Image HTTP %ld",res.status);net_free(&res);goto done;}
  *bytes=res.data;*len=res.len;res.data=NULL;net_free(&res);rc=0;goto done;
 invalid:snprintf(err,256,"Unsupported or invalid converted image request");

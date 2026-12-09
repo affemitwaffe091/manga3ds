@@ -14,5 +14,9 @@ int net_public_ipv4(uint32_t ip);
 int net_valid_url(const char *url);
 int net_header_valid(const char *k,const char *v);
 int net_request(NetBudget *b,const char *url,const char *method,const unsigned char *body,size_t bodylen,const Header *h,size_t count,Response *out,char err[160]);
+/* Bounded image transfer. Ordinary GET fallback when byte ranges are
+ * unsupported; validated segments share a per-source connection pool. */
+int net_image_request(NetBudget *b,CURLM **pool,const char *url,
+    const Header *h,size_t count,Response *out,char err[160]);
 void net_free(Response *r);
 #endif

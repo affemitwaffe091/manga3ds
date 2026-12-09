@@ -48,7 +48,9 @@ int net_public_ipv4(uint32_t a){
 static curl_socket_t open_public(void *p,curlsocktype why,struct curl_sockaddr *addr){
  (void)p;if(why!=CURLSOCKTYPE_IPCXN||addr->family!=AF_INET||addr->addrlen<sizeof(struct sockaddr_in))return CURL_SOCKET_BAD;
  const struct sockaddr_in *v=(const struct sockaddr_in*)&addr->addr;
- return net_public_ipv4(ntohl(v->sin_addr.s_addr))?socket(addr->family,addr->socktype,addr->protocol):CURL_SOCKET_BAD;
+ if(!net_public_ipv4(ntohl(v->sin_addr.s_addr)))return CURL_SOCKET_BAD;
+ curl_socket_t fd=socket(addr->family,addr->socktype,addr->protocol);
+ return fd;
 }
 int net_valid_url(const char *s){
  if(!s||strlen(s)>4096)return 0;
@@ -106,7 +108,9 @@ int net_request(NetBudget *b,const char *url,const char *method,const unsigned c
   /* Reset request-specific options, while retaining this source's
    * bounded connection/DNS/TLS-session cache. No cookie engine. */
   curl_easy_reset(c);curl_easy_setopt(c,CURLOPT_MAXCONNECTS,4L);
+  bool identity=false;
   if(send_headers)for(size_t i=0;i<count;i++){
+   if(!strcasecmp(h[i].key,"range"))identity=true;
    if(!strcasecmp(h[i].key,"accept-encoding"))continue;
    char line[4230];snprintf(line,sizeof(line),"%s: %s",h[i].key,h[i].value);struct curl_slist *next=curl_slist_append(list,line);if(!next){snprintf(err,160,"header allocation");goto cleanup;}list=next;
   }
@@ -119,13 +123,25 @@ int net_request(NetBudget *b,const char *url,const char *method,const unsigned c
   curl_easy_setopt(c,CURLOPT_SSL_CTX_FUNCTION,sslctx);
 #endif
   curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT_MS,8000L);uint64_t now=net_now();uint64_t remain=b->deadline>now?b->deadline-now:1;curl_easy_setopt(c,CURLOPT_TIMEOUT_MS,(long)(remain<60000?remain:60000));
-  curl_easy_setopt(c,CURLOPT_BUFFERSIZE,65536L);curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);curl_easy_setopt(c,CURLOPT_ACCEPT_ENCODING,"");curl_easy_setopt(c,CURLOPT_USERAGENT,"Manga3DS/0.0.2");
+  curl_easy_setopt(c,CURLOPT_BUFFERSIZE,65536L);curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);curl_easy_setopt(c,CURLOPT_ACCEPT_ENCODING,identity?"identity":"");curl_easy_setopt(c,CURLOPT_USERAGENT,"Manga3DS/0.0.2");
   curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,receive);curl_easy_setopt(c,CURLOPT_WRITEDATA,out);
   curl_easy_setopt(c,CURLOPT_HEADERFUNCTION,header);curl_easy_setopt(c,CURLOPT_HEADERDATA,out);
   curl_easy_setopt(c,CURLOPT_NOPROGRESS,0L);curl_easy_setopt(c,CURLOPT_XFERINFOFUNCTION,progress);curl_easy_setopt(c,CURLOPT_XFERINFODATA,b);
   if(!strcmp(method,"HEAD"))curl_easy_setopt(c,CURLOPT_NOBODY,1L);
   if(!strcmp(method,"POST")){curl_easy_setopt(c,CURLOPT_POST,1L);curl_easy_setopt(c,CURLOPT_POSTFIELDS,body?(const char*)body:"");curl_easy_setopt(c,CURLOPT_POSTFIELDSIZE_LARGE,(curl_off_t)bodylen);}
   CURLcode code=curl_easy_perform(c);b->bytes+=out->len;
+#ifdef __3DS__
+  double total=0,connect=0,tls=0,first=0;long fresh=0;
+  curl_easy_getinfo(c,CURLINFO_TOTAL_TIME,&total);
+  curl_easy_getinfo(c,CURLINFO_CONNECT_TIME,&connect);
+  curl_easy_getinfo(c,CURLINFO_APPCONNECT_TIME,&tls);
+  curl_easy_getinfo(c,CURLINFO_STARTTRANSFER_TIME,&first);
+  curl_easy_getinfo(c,CURLINFO_NUM_CONNECTS,&fresh);
+  FILE *perf=fopen("sdmc:/3ds/manga3ds/net-perf.log","a");
+  if(perf){fprintf(perf,"bytes=%zu total=%lu tcp=%lu tls=%lu first=%lu new=%ld rc=%d\n",out->len,
+   (unsigned long)(total*1000),(unsigned long)(connect*1000),(unsigned long)(tls*1000),
+   (unsigned long)(first*1000),fresh,(int)code);fclose(perf);}
+#endif
   if(code!=CURLE_OK){
    double total=0;curl_easy_getinfo(c,CURLINFO_TOTAL_TIME,&total);
    snprintf(err,160,"HTTPS: %s (%zu bytes, %.1fs)",curl_easy_strerror(code),out->len,total);goto cleanup;
@@ -145,4 +161,150 @@ int net_request(NetBudget *b,const char *url,const char *method,const unsigned c
  cleanup:curl_easy_reset(c);curl_slist_free_all(list);if(!b->reuse)curl_easy_cleanup(c);break;
  }
  free(current);if(rc)net_free(out);return rc;
+}
+
+/* Split only an authenticated, stable representation: a successful
+ * range probe must supply an exact Content-Range and a strong ETag.
+ * Every segment must match both. No redirects on segment requests. */
+#define IMAGE_PARTS 3
+#define IMAGE_PROBE (64u*1024u)
+typedef struct {
+ CURL *easy;struct curl_slist *headers;Response res;
+ size_t begin,end;CURLcode result;bool added,finished;
+} ImagePart;
+static const char *response_header(const Response *r,const char *key){
+ const char *value=NULL;
+ for(size_t i=0;i<r->count;i++)if(!strcasecmp(r->headers[i].key,key)){
+  if(value)return NULL;value=r->headers[i].value;
+ }
+ return value;
+}
+static bool content_range(const Response *r,size_t start,size_t end,size_t total){
+ const char *v=response_header(r,"content-range");unsigned long a,b,c;int n=0;
+ return v&&sscanf(v,"bytes %lu-%lu/%lu%n",&a,&b,&c,&n)==3&&!v[n]&&
+  a==start&&b==end&&c==total&&r->len==end-start+1;
+}
+static bool identity_response(const Response *r){
+ const char *v=response_header(r,"content-encoding");
+ return !v||!strcasecmp(v,"identity");
+}
+static size_t part_receive(char *p,size_t a,size_t b,void *opaque){
+ ImagePart *part=opaque;if(a&&b>SIZE_MAX/a)return 0;
+ size_t n=a*b,limit=part->end-part->begin+1;
+ if(part->res.len>limit||n>limit-part->res.len)return 0;
+ return receive(p,a,b,&part->res);
+}
+static int add_header(struct curl_slist **list,const char *key,const char *value){
+ char line[4230];int n=snprintf(line,sizeof line,"%s: %s",key,value);
+ if(n<0||(size_t)n>=sizeof line)return -1;
+ struct curl_slist *next=curl_slist_append(*list,line);
+ if(!next)return -1;*list=next;return 0;
+}
+static int configure_part(ImagePart *p,NetBudget *b,const char *url,const Header *h,size_t count,const char *etag){
+ CURL *c=p->easy=curl_easy_init();if(!c)return -1;
+ for(size_t i=0;i<count;i++)if(strcasecmp(h[i].key,"accept-encoding")&&add_header(&p->headers,h[i].key,h[i].value))return -1;
+ char range[80];snprintf(range,sizeof range,"bytes=%zu-%zu",p->begin,p->end);
+ if(add_header(&p->headers,"Range",range)||add_header(&p->headers,"If-Range",etag))return -1;
+ curl_easy_setopt(c,CURLOPT_URL,url);curl_easy_setopt(c,CURLOPT_HTTPHEADER,p->headers);
+ curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,0L);curl_easy_setopt(c,CURLOPT_PROTOCOLS_STR,"https");
+ curl_easy_setopt(c,CURLOPT_PROXY,"");curl_easy_setopt(c,CURLOPT_IPRESOLVE,CURL_IPRESOLVE_V4);
+ curl_easy_setopt(c,CURLOPT_OPENSOCKETFUNCTION,open_public);
+ curl_easy_setopt(c,CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(c,CURLOPT_SSL_VERIFYHOST,2L);
+#ifdef __3DS__
+ curl_easy_setopt(c,CURLOPT_SSL_CTX_FUNCTION,sslctx);
+#endif
+ uint64_t now=net_now(),remain=b->deadline>now?b->deadline-now:1;
+ curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT_MS,8000L);
+ curl_easy_setopt(c,CURLOPT_TIMEOUT_MS,(long)(remain<60000?remain:60000));
+ curl_easy_setopt(c,CURLOPT_BUFFERSIZE,65536L);curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);
+ curl_easy_setopt(c,CURLOPT_ACCEPT_ENCODING,"identity");curl_easy_setopt(c,CURLOPT_USERAGENT,"Manga3DS/0.0.2");
+ /* Separate TCP connections (do not multiplex all segments over one
+  * HTTP/2 socket with the same small receive window). */
+ curl_easy_setopt(c,CURLOPT_HTTP_VERSION,CURL_HTTP_VERSION_1_1);
+ curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,part_receive);curl_easy_setopt(c,CURLOPT_WRITEDATA,p);
+ curl_easy_setopt(c,CURLOPT_HEADERFUNCTION,header);curl_easy_setopt(c,CURLOPT_HEADERDATA,&p->res);
+ curl_easy_setopt(c,CURLOPT_NOPROGRESS,0L);curl_easy_setopt(c,CURLOPT_XFERINFOFUNCTION,progress);
+ curl_easy_setopt(c,CURLOPT_XFERINFODATA,b);
+ return 0;
+}
+static int split_image(NetBudget *b,CURLM **pool,const char *url,const Header *h,size_t count,Response *probe,size_t total,const char *etag){
+ size_t start=probe->len,remaining=total-start;
+ unsigned n=remaining>=128*1024?IMAGE_PARTS:1;
+ if(!pool||stopped(b)||b->requests+n>24||remaining>TOTAL-b->bytes)return -1;
+ if(!*pool){
+  *pool=curl_multi_init();if(!*pool)return -1;
+  curl_multi_setopt(*pool,CURLMOPT_MAX_TOTAL_CONNECTIONS,(long)IMAGE_PARTS);
+  curl_multi_setopt(*pool,CURLMOPT_MAXCONNECTS,(long)IMAGE_PARTS);
+ }
+ CURLM *multi=*pool;ImagePart parts[IMAGE_PARTS]={0};int rc=-1,running=0;
+ uint64_t began=net_now();
+ for(unsigned i=0;i<n;i++){
+  ImagePart *p=parts+i;p->begin=start+(remaining*i)/n;p->end=start+(remaining*(i+1))/n-1;
+  if(configure_part(p,b,url,h,count,etag)||curl_multi_add_handle(multi,p->easy)!=CURLM_OK)goto done;
+  p->added=true;b->requests++;
+ }
+ do {
+  if(stopped(b)||curl_multi_perform(multi,&running)!=CURLM_OK)goto done;
+  int messages=0;CURLMsg *msg;
+  while((msg=curl_multi_info_read(multi,&messages)))if(msg->msg==CURLMSG_DONE){
+   for(unsigned i=0;i<n;i++)if(parts[i].easy==msg->easy_handle){
+    parts[i].finished=true;parts[i].result=msg->data.result;
+    if(msg->data.result!=CURLE_OK)goto done;
+   }
+  }
+  if(running&&curl_multi_poll(multi,NULL,0,50,NULL)!=CURLM_OK)goto done;
+ }while(running);
+ for(unsigned i=0;i<n;i++){
+  ImagePart *p=parts+i;long status=0;curl_easy_getinfo(p->easy,CURLINFO_RESPONSE_CODE,&status);
+  const char *tag=response_header(&p->res,"etag");
+  if(!p->finished||p->result!=CURLE_OK||status!=206||!tag||strcmp(etag,tag)||
+     !identity_response(&p->res)||!content_range(&p->res,p->begin,p->end,total))goto done;
+ }
+ {
+  unsigned char *data=realloc(probe->data,total+1);if(!data)goto done;
+  probe->data=data;probe->capacity=total+1;
+  for(unsigned i=0;i<n;i++)memcpy(data+parts[i].begin,parts[i].res.data,parts[i].res.len);
+  probe->len=total;data[total]=0;probe->status=200;rc=0;
+ }
+done:
+ for(unsigned i=0;i<n;i++){
+  ImagePart *p=parts+i;b->bytes+=p->res.len;
+  if(p->added)curl_multi_remove_handle(multi,p->easy);
+  if(p->easy)curl_easy_cleanup(p->easy);
+  curl_slist_free_all(p->headers);net_free(&p->res);
+ }
+#ifdef __3DS__
+ FILE *f=fopen("sdmc:/3ds/manga3ds/net-perf.log","a");
+ if(f){fprintf(f,"range parts=%u bytes=%zu ms=%llu rc=%d\n",n,remaining,(unsigned long long)(net_now()-began),rc);fclose(f);}
+#else
+ (void)began;
+#endif
+ return rc;
+}
+int net_image_request(NetBudget *b,CURLM **pool,const char *url,const Header *h,size_t count,Response *out,char err[160]){
+ if(!pool||count>=32||!net_valid_url(url))return net_request(b,url,"GET",NULL,0,h,count,out,err);
+ for(size_t i=0;i<count;i++)if(!net_header_valid(h[i].key,h[i].value)||
+    !strcasecmp(h[i].key,"range")||!strcasecmp(h[i].key,"if-range"))
+  return net_request(b,url,"GET",NULL,0,h,count,out,err);
+ Header probe_headers[32];if(count)memcpy(probe_headers,h,count*sizeof *h);
+ probe_headers[count]=(Header){"Range","bytes=0-65535"};
+ Response probe={0};
+ if(!net_request(b,url,"GET",NULL,0,probe_headers,count+1,&probe,err)){
+  if(probe.status==200){*out=probe;return 0;}
+  unsigned long a,z,total;int n=0;const char *v=response_header(&probe,"content-range");
+  if(probe.status==206&&v&&sscanf(v,"bytes %lu-%lu/%lu%n",&a,&z,&total,&n)==3&&!v[n]&&
+     a==0&&total>0&&total<=CAP&&z<total&&z<IMAGE_PROBE&&
+     identity_response(&probe)&&content_range(&probe,0,z,total)){
+   if(probe.len==total){probe.status=200;*out=probe;return 0;}
+   const char *etag=response_header(&probe,"etag");size_t elen=etag?strlen(etag):0;
+   if(elen>=2&&etag[0]=='"'&&etag[elen-1]=='"'&&net_header_valid("If-Range",etag)&&
+      probe.url&&!strcmp(probe.url,url)&&!split_image(b,pool,url,h,count,&probe,total,etag)){
+    *out=probe;return 0;
+   }
+  }
+ }
+ net_free(&probe);
+ /* Unsupported ranges, changed representations, or partial errors must
+  * never yield a corrupt image. Retry the ordinary request if budget permits. */
+ return net_request(b,url,"GET",NULL,0,h,count,out,err);
 }
