@@ -168,6 +168,9 @@ static int eval_aot_network(const char *source,size_t len,bool newer,atomic_bool
  JS_SetInterruptHandler(r.rt,interrupted,&r);r.ctx=JS_NewContext(r.rt);int rc=-1;
  if(!r.ctx){snprintf(err,256,"AOT context allocation");goto done;}
  JSContext *c=r.ctx;JS_SetContextOpaque(c,&r);begin(&r);
+ /* Large archives require more CPU time on ARM11 than the host. The
+  * request itself remains independently bounded by the network layer. */
+ r.deadline=net_now()+180000;r.net.deadline=r.deadline;
  JSValue g=JS_GetGlobalObject(c);
  JS_SetPropertyStr(c,g,"__nativeURL",JS_NewCFunction(c,manga_url,"__nativeURL",4));
  JS_SetPropertyStr(c,g,"__decode",JS_NewCFunction(c,native_decode,"__decode",1));

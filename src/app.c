@@ -249,7 +249,7 @@ static void input(u32 down,u32 held){
 int main(void){
  gfxInitDefault();gfxSet3D(false);gfxSetDoubleBuffering(GFX_TOP,false);
  consoleInit(GFX_BOTTOM,&lower);
- APT_CheckNew3DS(&w.newer);u8 model=CFG_MODEL_2DS;
+ APT_CheckNew3DS(&w.newer);if(w.newer)osSetSpeedupEnable(true);u8 model=CFG_MODEL_2DS;
  if(R_SUCCEEDED(cfguInit())){CFGU_GetSystemModel(&model);cfguExit();}
  wideAllowed=model!=CFG_MODEL_2DS;
  mkdir("sdmc:/3ds",0777);mkdir("sdmc:/3ds/manga3ds",0777);mkdir(MANGA_STORE,0777);

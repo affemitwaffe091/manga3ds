@@ -305,3 +305,17 @@ one pinned APK: discover common framework structures safely, support source
 initialization and broader Kotlin/OkHttp/Jsoup behavior, and test additional
 unmodified sources. This milestone does not claim general Keiyoushi
 compatibility or persistent installation of the converted extensions.
+
+Physical N3DS verification (2026-12-09):
+* The CIA downloaded and authenticated the APK from the live Keiyoushi
+  index, converted the two-entry catalogue, and opened Dark Legacy Comics
+  Specials. The original chapter method returned Fan Comic, Rover and
+  Looking For Group. The original page method returned nine pages for Fan
+  Comic. The reader displayed page 1 (1008x2387) and, using R, page 2
+  (1008x2694), exercising the original imageRequest on each page.
+* The original 45-second AOT deadline interrupted HTML parsing of the
+  roughly 725 KB main archive on hardware. The subsequent build enables
+  N3DS CPU speed-up explicitly and allows up to 180 seconds for isolated
+  converted operations; per-request network timeouts still cap at 60
+  seconds and cancellation remains available. The host live regression
+  also passes with this change.
