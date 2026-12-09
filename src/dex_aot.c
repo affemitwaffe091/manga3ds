@@ -65,7 +65,7 @@ static int literal(const Dex *d,uint32_t ix,Out *o){
 }
 static int type_sig(const Dex *d,uint32_t t,const char **s,int result){
  if(!**s)return 0;
- if(**s=='I'||**s=='Z'||(result&&**s=='V')){char b[2]={**s,0};if(!type_eq(d,t,b))return 0;(*s)++;return 1;}
+ if(strchr("JIZBCS",**s)||(result&&**s=='V')){char b[2]={**s,0};if(!type_eq(d,t,b))return 0;(*s)++;return 1;}
  const char *str="Ljava/lang/String;";size_t n=strlen(str);
  if(!strncmp(*s,str,n)&&type_eq(d,t,str)){*s+=n;return 1;}return 0;
 }
@@ -98,13 +98,74 @@ static int locate(const Dex *d,const char *cls,const char *name,const char *sig,
  }return found==1;
 }
 static unsigned width(unsigned op){
+ if((op>=0xbb&&op<=0xc5)||op==0x7d||op==0x7e||op==0x04||op==0x10||op==0x81||op==0x84||(op>=0x8d&&op<=0x8f))return 1;
+ if((op>=0x9b&&op<=0xa5)||op==0x05||op==0x16||op==0x19||op==0x31)return 2;
+ if(op==0x6e||op==0x74||op==0x2b||op==0x2c||op==0x06||op==0x17)return 3;
+ if(op==0x18)return 5;
  if(op==0x00||op==0x01||op==0x07||op==0x0e||op==0x0f||op==0x11||op==0x12||op==0x28||op==0x7b||op==0x7c|| (op>=0xb0&&op<=0xba))return 1;
  if(op==0x02||op==0x08||op==0x13||op==0x15||op==0x1a||op==0x29||(op>=0x32&&op<=0x3d)||(op>=0x90&&op<=0x9a)||(op>=0xd0&&op<=0xd7)||(op>=0xd8&&op<=0xe2))return 2;
  if(op==0x03||op==0x09||op==0x14||op==0x1b||op==0x2a)return 3;
  return 0;
 }
+/* A move-result belongs exclusively to its preceding invoke. Folding it into
+ * that instruction also prevents branches into the middle of the pair. */
+static unsigned instruction_width(const uint8_t *code,unsigned pc,unsigned count){
+ unsigned op=code[2*pc],w=width(op);
+ if((op==0x6e||op==0x74)&&count-pc>w&&code[2*(pc+w)]==0x0a)return w+1;
+ return w;
+}
+static int emit_string_call(const Dex *d,Out *out,const uint8_t *code,unsigned regs,unsigned outs,unsigned w){
+ unsigned op=code[0],args=op==0x74?code[1]:code[1]>>4;
+ unsigned method=u16(code+2),packed=u16(code+4);
+ if(method>=d->nm||!args||args>2||args>outs)return 0;
+ const uint8_t *m=d->b+d->mo+8*method;
+ if(!type_eq(d,u16(m),"Ljava/lang/String;"))return 0;
+ unsigned receiver=op==0x74?packed:packed&15;
+ unsigned arg=op==0x74?receiver+1:(packed>>4)&15;
+ if(receiver>=regs||(args==2&&arg>=regs))return 0;
+ unsigned params=0;
+ uint32_t name=u32(m+4),proto_id=u16(m+2);
+ int length=eq(d,name,"length")&&proto(d,proto_id,"()I",&params);
+ int empty=eq(d,name,"isEmpty")&&proto(d,proto_id,"()Z",&params);
+ int char_at=eq(d,name,"charAt")&&proto(d,proto_id,"(I)C",&params);
+ if((!length&&!empty&&!char_at)||args!=params+1)return 0;
+ add(out,"{const s=r[%u];if(typeof s!=='string')throw Error('DEX String receiver');",receiver);
+ if(char_at)add(out,"const i=r[%u]|0;if(i<0||i>=s.length)throw Error('DEX String index');",arg);
+ if(w==4){
+  unsigned dst=code[7];
+  if(dst>=regs)return 0;
+  add(out,"r[%u]=%s;",dst,char_at?"s.charCodeAt(i)":empty?"Number(!s.length)":"s.length");
+ }
+ return add(out,"}");
+}
+/* Mark payload starts separately so no emitted branch can execute table data. */
+enum { INSTRUCTION=1, PACKED_TABLE, SPARSE_TABLE, PADDING };
+static unsigned payload_width(const uint8_t *code,unsigned pc,unsigned count,unsigned ident){
+ if((pc&1)||count-pc<2)return 0;
+ unsigned entries=u16(code+2*(pc+1));
+ unsigned width=ident==0x0100?4+2*entries:2+4*entries;
+ return width<=count-pc?width:0;
+}
 static int jump(Out *o,const uint8_t *starts,uint32_t count,int64_t t){
- return t>=0&&(uint64_t)t<count&&starts[t]&&add(o,"pc=%u;break;",(unsigned)t);
+ return t>=0&&(uint64_t)t<count&&starts[t]==INSTRUCTION&&add(o,"pc=%u;break;",(unsigned)t);
+}
+static int emit_switch(Out *o,const uint8_t *code,const uint8_t *starts,unsigned count,
+                       unsigned pc,unsigned reg,int sparse){
+ int64_t target=(int64_t)pc+(int32_t)u32(code+2*(pc+1));
+ if(target<0||(uint64_t)target>=count||starts[target]!=(sparse?SPARSE_TABLE:PACKED_TABLE))return 0;
+ const uint8_t *payload=code+2*(size_t)target;
+ unsigned entries=u16(payload+2);
+ const uint8_t *keys=payload+4,*offsets=sparse?keys+4*entries:keys+4;
+ int64_t first=sparse?0:(int32_t)u32(keys),previous=0;
+ add(o,"switch(r[%u]|0){",reg);
+ for(unsigned i=0;i<entries;i++){
+  int64_t key=sparse?(int32_t)u32(keys+4*i):first+i;
+  if((i&&key<=previous)||key>INT32_MAX)return 0;
+  previous=key;
+  if(!add(o,"case %d:",(int)key)||!jump(o,starts,count,(int64_t)pc+(int32_t)u32(offsets+4*i)))return 0;
+ }
+ if(!add(o,"default:")||!jump(o,starts,count,pc+3))return 0;
+ return add(o,"}break;");
 }
 static int binary(Out *o,unsigned op,unsigned a,unsigned b,const char *rhs,unsigned c,int literal_rhs){
  if(op>10)return 0;
@@ -119,6 +180,33 @@ static int binary(Out *o,unsigned op,unsigned a,unsigned b,const char *rhs,unsig
  case 8:case 9:case 10:return add(o,"r[%u]=(%s%s%s)|0;",a,l,op==8?"<<":op==9?">>":">>>",r);
  }return 0;
 }
+/* Java long parameters and results cross the JavaScript boundary as BigInt.
+ * Inside a method they occupy two 32-bit words, including overlapping moves. */
+static int emit_arguments(Out *o,const char *sig,unsigned argc,unsigned flags,unsigned regs,unsigned ins){
+ unsigned args=argc+!(flags&8),slot=regs-ins,index=0;
+ if(!add(o,"(function(...args){if(args.length!==%u)throw Error('DEX arity');const r=Array(%u).fill(0);",args,regs))return 0;
+ if(!(flags&8)){if(slot>=regs||!add(o,"r[%u]=args[0];",slot++))return 0;index++;}
+ for(const char *p=sig+1;*p!=')';p++,index++){
+  if(slot>=regs)return 0;
+  if(*p=='J'){
+   if(slot+1>=regs||!add(o,"{const v=args[%u];if(typeof v!=='bigint')throw Error('DEX long');r[%u]=Number(BigInt.asIntN(32,v));r[%u]=Number(BigInt.asIntN(32,v>>32n));}",index,slot,slot+1))return 0;
+   slot+=2;
+  }else{
+   if(!add(o,"r[%u]=args[%u];",slot++,index))return 0;
+   if(*p=='L')p=strchr(p,';'); /* proto() already matched the full descriptor. */
+  }
+ }
+ return slot==regs&&index==args;
+}
+static int wide_binary(Out *o,unsigned op,unsigned dst,unsigned left,unsigned right,unsigned regs){
+ static const char *const operators[]={"+","-","*","/","%","&","|","^","<<",">>",">>"};
+ if(dst+1>=regs||left+1>=regs||right>=regs||(op<8&&right+1>=regs))return 0;
+ add(o,"{let a=(BigInt(r[%u]|0)<<32n)|BigInt(r[%u]>>>0);",left+1,left);
+ if(op<8)add(o,"let b=(BigInt(r[%u]|0)<<32n)|BigInt(r[%u]>>>0);",right+1,right);
+ else add(o,"let b=BigInt(r[%u]&63);",right);
+ if(op==10)add(o,"a=BigInt.asUintN(64,a);");
+ return add(o,"let v=a%sb;r[%u]=Number(BigInt.asIntN(32,v));r[%u]=Number(BigInt.asIntN(32,v>>32n));}",operators[op],dst,dst+1);
+}
 int dex_aot_compile(const void *image,size_t size,const char *cls,const char *name,const char *sig,char **js,char err[256]){
  *js=NULL;Dex d;Out o={0};uint8_t *starts=NULL;uint32_t off=0,flags=0;unsigned argc=0;
  const char *why="Invalid or unsupported DEX header";
@@ -127,16 +215,30 @@ int dex_aot_compile(const void *image,size_t size,const char *cls,const char *na
  why="Invalid code item or unsupported exception handlers";
  if(off%4||!range(&d,off,16))goto fail;const uint8_t *c=d.b+off;
  unsigned regs=u16(c),ins=u16(c+2);uint32_t count=u32(c+12);
- if(!regs||regs>REG_CAP||ins>regs||ins!=argc+!(flags&8)||u16(c+6)||!count||count>CODE_CAP||!range(&d,(size_t)off+16,2*count))goto fail;
+ if(regs>REG_CAP||ins>regs||u16(c+6)||!count||count>CODE_CAP||!range(&d,(size_t)off+16,2*count))goto fail;
  const uint8_t *code=c+16;starts=calloc(count,1);if(!starts){why="Conversion memory limit";goto fail;}
  for(unsigned pc=0;pc<count;){
-  unsigned x=u16(code+2*pc),op=x&255,w=width(op);
+  unsigned x=u16(code+2*pc),op=x&255,w=instruction_width(code,pc,count);
+  if(x==0x0100||x==0x0200){
+   w=payload_width(code,pc,count,x);
+   if(!w){why="Invalid switch payload";goto fail;}
+   starts[pc]=x==0x0100?PACKED_TABLE:SPARSE_TABLE;pc+=w;continue;
+  }
+  if(!x&&(pc&1)&&pc+1<count){
+   unsigned next=u16(code+2*(pc+1));
+   if(next==0x0100||next==0x0200){starts[pc++]=PADDING;continue;}
+  }
   if(!w||w>count-pc||(op==0&&x)){snprintf(err,256,"Unsupported DEX opcode 0x%02x at %u",op,pc);goto failmsg;}
-  starts[pc]=1;pc+=w;
+  starts[pc]=INSTRUCTION;pc+=w;
  }
- if(!add(&o,"(function(...args){if(args.length!==%u)throw Error('DEX arity');const r=Array(%u).fill(0);for(let i=0;i<args.length;i++)r[%u+i]=args[i];let pc=0;for(let fuel=100000;fuel>0;fuel--){switch(pc){",ins,regs,regs-ins))goto fail;
+ if(starts[0]!=INSTRUCTION){why="Invalid method entry";goto fail;}
+ why="Invalid argument register layout or output limit";
+ if(!emit_arguments(&o,sig,argc,flags,regs,ins)||
+    !add(&o,"let pc=0;for(let fuel=100000;fuel>0;fuel--){switch(pc){"))goto fail;
  for(unsigned pc=0;pc<count;){
-  unsigned x=u16(code+2*pc),op=x&255,w=width(op),a=x>>8,b=0,k=0;int32_t lit=0;char rhs[32];
+  unsigned x=u16(code+2*pc),op=x&255,w=instruction_width(code,pc,count),a=x>>8,b=0,k=0;int32_t lit=0;char rhs[32];
+  if(starts[pc]==PADDING){pc++;continue;}
+  if(starts[pc]!=INSTRUCTION){pc+=payload_width(code,pc,count,x);continue;}
   unsigned y=w>=2?u16(code+2*(pc+1)):0,z=w>=3?u16(code+2*(pc+2)):0;
   int terminal=0;why="Invalid register, branch, literal, or return";
   if(!add(&o,"case %u:",pc))goto fail;
@@ -146,14 +248,54 @@ int dex_aot_compile(const void *image,size_t size,const char *cls,const char *na
    case 0x01:case 0x07:b=a>>4;a&=15;REG(a);REG(b);add(&o,"r[%u]=r[%u];",a,b);break;
    case 0x02:case 0x08:b=y;REG(a);REG(b);add(&o,"r[%u]=r[%u];",a,b);break;
    case 0x03:case 0x09:a=y;b=z;REG(a);REG(b);add(&o,"r[%u]=r[%u];",a,b);break;
+   case 0x04:case 0x05:case 0x06:
+    if(op==0x04){b=a>>4;a&=15;}else if(op==0x05){b=y;}else{a=y;b=z;}
+    REG(a+1);REG(b+1);
+    /* Copy the upper word first for an overlapping move to a higher pair. */
+    if(a==b+1)add(&o,"r[%u]=r[%u];r[%u]=r[%u];",a+1,b+1,a,b);
+    else add(&o,"r[%u]=r[%u];r[%u]=r[%u];",a,b,a+1,b+1);
+    break;
+   case 0x10:
+    if(sig[strlen(sig)-1]!='J')goto fail;
+    REG(a+1);add(&o,"return (BigInt(r[%u]|0)<<32n)|BigInt(r[%u]>>>0);",a+1,a);terminal=1;break;
+   case 0x16:case 0x17:case 0x18:case 0x19:{
+    REG(a+1);int32_t lo=0,hi=0;
+    if(op==0x19)hi=(int32_t)((uint32_t)y<<16);
+    else{
+     lo=op==0x16?(int16_t)y:(int32_t)((uint32_t)y|((uint32_t)z<<16));
+     hi=op==0x18?(int32_t)u32(code+2*(pc+3)):-(lo<0);
+    }
+    add(&o,"r[%u]=%d;r[%u]=%d;",a,lo,a+1,hi);break;
+   }
+   case 0x6e:case 0x74:
+    why="Unsupported virtual method or invalid invoke registers";
+    if(!emit_string_call(&d,&o,code+2*pc,regs,u16(c+4),w))goto fail;break;
+   case 0x7d:case 0x7e:
+    b=a>>4;a&=15;REG(a+1);REG(b+1);
+    add(&o,"{let v=%s((BigInt(r[%u]|0)<<32n)|BigInt(r[%u]>>>0));r[%u]=Number(BigInt.asIntN(32,v));r[%u]=Number(BigInt.asIntN(32,v>>32n));}",op==0x7d?"-":"~",b+1,b,a,a+1);break;
+   case 0x31:
+    b=y&255;k=y>>8;REG(a);REG(b+1);REG(k+1);
+    add(&o,"{let h=(r[%u]|0)-(r[%u]|0),l=(r[%u]>>>0)-(r[%u]>>>0);r[%u]=Math.sign(h||l);}",b+1,k+1,b,k,a);
+    break;
+   case 0x81:case 0x84:case 0x8d:case 0x8e:case 0x8f:
+    b=a>>4;a&=15;REG(a);REG(b);
+    if(op==0x81){
+     REG(a+1);add(&o,"{let v=r[%u]|0;r[%u]=v;r[%u]=v>>31;}",b,a,a+1);
+    }else if(op==0x84){
+     REG(b+1);add(&o,"r[%u]=r[%u]|0;",a,b);
+    }else if(op==0x8e)add(&o,"r[%u]=r[%u]&65535;",a,b);
+    else{unsigned shift=op==0x8d?24:16;add(&o,"r[%u]=(r[%u]<<%u)>>%u;",a,b,shift,shift);}
+    break;
    case 0x0e:if(sig[strlen(sig)-1]!='V')goto fail;add(&o,"return undefined;");terminal=1;break;
-   case 0x0f:if(sig[strlen(sig)-1]!='I'&&sig[strlen(sig)-1]!='Z')goto fail;REG(a);add(&o,"return r[%u]|0;",a);terminal=1;break;
+   case 0x0f:if(!strchr("IZBCS",sig[strlen(sig)-1]))goto fail;REG(a);add(&o,"return r[%u]|0;",a);terminal=1;break;
    case 0x11:if(sig[strlen(sig)-1]!=';')goto fail;REG(a);add(&o,"return r[%u]===0?null:r[%u];",a,a);terminal=1;break;
    case 0x12:lit=(int32_t)(a>>4);if(lit>=8)lit-=16;a&=15;REG(a);add(&o,"r[%u]=%d;",a,lit);break;
    case 0x13:lit=(int16_t)y;REG(a);add(&o,"r[%u]=%d;",a,lit);break;
    case 0x14:lit=(int32_t)((uint32_t)y|((uint32_t)z<<16));REG(a);add(&o,"r[%u]=%d;",a,lit);break;
    case 0x15:lit=(int32_t)((uint32_t)y<<16);REG(a);add(&o,"r[%u]=%d;",a,lit);break;
    case 0x1a:case 0x1b:REG(a);add(&o,"r[%u]=",a);if(!literal(&d,(uint32_t)y|((uint32_t)z<<16),&o))goto fail;add(&o,";");break;
+   case 0x2b:case 0x2c:
+    REG(a);if(!emit_switch(&o,code,starts,count,pc,a,op==0x2c))goto fail;terminal=1;break;
    case 0x28:case 0x29:case 0x2a:
     lit=op==0x28?(int8_t)a:op==0x29?(int16_t)y:(int32_t)((uint32_t)y|((uint32_t)z<<16));
     if(!jump(&o,starts,count,(int64_t)pc+lit))goto fail;terminal=1;break;
@@ -164,7 +306,9 @@ int dex_aot_compile(const void *image,size_t size,const char *cls,const char *na
      if(op<0x38){b=a>>4;a&=15;REG(a);REG(b);add(&o,"if(r[%u]%sr[%u]){",a,cmp[q],b);}
      else {REG(a);add(&o,"if(r[%u]%s0){",a,cmp[q]);}
      if(!jump(&o,starts,count,(int64_t)pc+(int16_t)y))goto fail;add(&o,"}");
-    }else if(op>=0x90&&op<=0x9a){b=y&255;k=y>>8;REG(a);REG(b);REG(k);if(!binary(&o,op-0x90,a,b,NULL,k,0))goto fail;}
+    }else if(op>=0x9b&&op<=0xa5){if(!wide_binary(&o,op-0x9b,a,y&255,y>>8,regs))goto fail;}
+    else if(op>=0xbb&&op<=0xc5){b=a>>4;a&=15;if(!wide_binary(&o,op-0xbb,a,a,b,regs))goto fail;}
+    else if(op>=0x90&&op<=0x9a){b=y&255;k=y>>8;REG(a);REG(b);REG(k);if(!binary(&o,op-0x90,a,b,NULL,k,0))goto fail;}
     else if(op>=0xb0&&op<=0xba){b=a>>4;a&=15;REG(a);REG(b);if(!binary(&o,op-0xb0,a,a,NULL,b,0))goto fail;}
     else if(op>=0xd0&&op<=0xd7){b=a>>4;a&=15;REG(a);REG(b);lit=(int16_t)y;snprintf(rhs,sizeof rhs,"%d",lit);if(op==0xd1)add(&o,"r[%u]=(%d-r[%u])|0;",a,lit,b);else if(!binary(&o,op-0xd0,a,b,rhs,0,1))goto fail;}
     else if(op>=0xd8&&op<=0xe2){b=y&255;REG(a);REG(b);lit=(int8_t)(y>>8);snprintf(rhs,sizeof rhs,"%d",lit);if(op==0xd9)add(&o,"r[%u]=(%d-r[%u])|0;",a,lit,b);else if(!binary(&o,op-0xd8,a,b,rhs,0,1))goto fail;}

@@ -19,6 +19,7 @@ int main(int argc,char **argv){
  int rc=0;rc|=emit(apk.dex,apk.dex_size,apk.entry_class,"getName","()Ljava/lang/String;","null","'Pepper&Carrot'");
  rc|=emit(apk.dex,apk.dex_size,apk.entry_class,"getBaseUrl","()Ljava/lang/String;","null","'https://www.peppercarrot.com'");
  rc|=emit(apk.dex,apk.dex_size,apk.entry_class,"getSupportsLatest","()Z","null","0");
+ rc|=emit(apk.dex,apk.dex_size,apk.entry_class,"getId","()J","null","279282683217001983n");
  char *js=NULL;if(!dex_aot_compile(apk.dex,apk.dex_size/2,apk.entry_class,"getName","()Ljava/lang/String;",&js,err)){free(js);rc=1;}
  if(!dex_aot_compile(apk.dex,apk.dex_size,apk.entry_class,"<init>","()V",&js,err)){free(js);rc=1;}
  apk_extension_close(&apk);
@@ -27,5 +28,22 @@ int main(int argc,char **argv){
  rc|=emit(b,n,"LCalc;","arithmetic","(II)I","-7,3","-1");
  rc|=emit(b,n,"LCalc;","wrap","(I)I","2147483647","-2147483648");
  rc|=emit(b,n,"LCalc;","string","()Ljava/lang/String;","","'quote\\\"\\n\\u00e9'");
+ rc|=emit(b,n,"LCalc;","textScore","(Ljava/lang/String;I)I","'a\\uD83D\\uDE00',2","56835");
+ rc|=emit(b,n,"LCalc;","mixed","(JIJ)J","9223372036854775807n,68,1n","-576460752303423489n");
+ rc|=emit(b,n,"LCalc;","compare","(JJ)I","4294967295n,1n","1");
+ rc|=emit(b,n,"LCalc;","compare","(JJ)I","-4294967296n,1n","-1");
+ rc|=emit(b,n,"LCalc;","quotient","(JJ)J","-9223372036854775808n,-1n","-9223372036854775808n");
+ rc|=emit(b,n,"LCalc;","narrow","(I)I","65535","65533");
+ rc|=emit(b,n,"LCalc;","dense","(I)I","-2","18");
+ rc|=emit(b,n,"LCalc;","dense","(I)I","0","-5");
+ rc|=emit(b,n,"LCalc;","dense","(I)I","2","23");
+ rc|=emit(b,n,"LCalc;","sparse","(I)I","-100000","3");
+ rc|=emit(b,n,"LCalc;","sparse","(I)I","2000000","9");
+ rc|=emit(b,n,"LCalc;","sparse","(I)I","0","5");
+ /* Ignoring failure would let charAt return NaN or coerce a null receiver. */
+ if(dex_aot_compile(b,n,"LCalc;","textScore","(Ljava/lang/String;I)I",&js,err))rc=1;
+ else{
+  printf("{const score=%s;for(const [s,i] of [[null,0],['',0],['x',-1],['x',1]]){let failed=false;try{score(s,i)}catch{failed=true}if(!failed)throw Error('String bounds');}}\n",js);free(js);
+ }
  free(b);if(!rc)puts("console.log('DEX AOT generated JS tests PASS');");return rc;
 }

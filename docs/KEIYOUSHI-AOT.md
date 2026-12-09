@@ -86,3 +86,49 @@ with the expected APK SHA-256
 `6c56a1d8d0ce201f5faa261de59ce35dacba5503be31a9bbdf8decc8a46ce21c`.
 This proves the bounded preparation path on actual hardware, not
 catalogue/chapter/image compatibility for converted APKs.
+
+## GitHub development after the hardware metadata probe
+
+The native emitter now handles signed Java longs in paired DEX registers,
+including constants, overlapping moves, comparison, arithmetic and shifts.
+Long arguments and return values use JavaScript BigInt at the method boundary.
+The unmodified Pepper&Carrot APK's `getId()J` returns
+`279282683217001983n`, above the exact integer range of JavaScript Number.
+The reader's metadata cache schema and four-getter preparation path are unchanged.
+
+Packed and sparse switch instructions compile to JavaScript switch statements.
+The emitter checks table alignment, sizes, sparse key order and executable
+destinations. It also recognizes the exact Java String methods `length()I`,
+`isEmpty()Z` and `charAt(I)C` in normal and range virtual invokes. String
+indices count UTF-16 code units. Invalid receivers and indices abort execution.
+Virtual dispatch for APK-defined classes and catchable Java exceptions remain open.
+
+The host regression includes the pinned APK and a D8 fixture covering long overflow,
+unsigned shifts, narrowing, signed comparison, dense and sparse branches,
+and indexing a surrogate pair. Run the existing host script, then run its
+`build/keiyoushi/test.js` with the Makefile's pinned QuickJS revision to
+compare against Node. These changes have only been exercised on the host.
+
+### Proposed order for the next implementation
+
+1. Index class definitions, declared fields and methods using full DEX descriptors.
+   Start at one exported entry method and record reachable constructors and
+   direct/static callees. Deduplicate by method ID and cap the number of methods
+   and total emitted bytes per bundle. Report the first unresolved descriptor
+   and referring method before evaluating any part of the bundle.
+2. Add zero-initialized instance field slots keyed by declaring class and field,
+   superclass constructor chaining, class initialization and bounded virtual
+   target resolution. Test shadowed fields, overloads and overridden methods in
+   D8 fixtures. Keep these pieces free of Keiyoushi types for AnimeTail3DS.
+3. For one suspend entry, trace its generated continuation class, label field,
+   saved locals and resume method. Verify immediate completion and suspension
+   followed by resumption before connecting network operations. Switch lowering
+   alone does not implement suspension.
+4. Bind exact OkHttp, Jsoup and source API descriptors in a separate adapter
+   layer. Exercise cancellation, response limits and parser errors using local
+   responses first. Then compare a real catalogue, chapter list and page images
+   with the same unmodified extension upstream.
+5. Before reusing executable cache entries, establish a trusted publisher pin,
+   verify APK signatures, and bind the cache record to the authenticated APK,
+   compiler ABI and adapter ABI. On hardware, measure peak memory during
+   extraction, conversion and execution separately, and test interrupted updates.
