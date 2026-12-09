@@ -65,7 +65,7 @@ READER_LIBS := -ljansson -L$(DEVKITPRO)/libctru/lib -lcitro2d -lcitro3d
 .PHONY: reader
 reader: build/manga3ds.cia
 build/manga3ds-reader.elf: src/dex_link.inc src/dex_runtime.inc src/dex_try.inc $(READER_SRC) build/embedded.h $(wildcard src/*.h) | check-engine
-	$(ARM) $(ARMFLAGS) -o $@ $(READER_SRC) -L$(DEVKITPRO)/portlibs/3ds/lib $(READER_LIBS) $(HW_LIBS)
+	$(ARM) $(ARMFLAGS) -Wl,--wrap=GSPGPU_ImportDisplayCaptureInfo -o $@ $(READER_SRC) -L$(DEVKITPRO)/portlibs/3ds/lib $(READER_LIBS) $(HW_LIBS)
 build/manga3ds.smdh: 3ds/icon.png
 	mkdir -p build
 	$(DEVKITPRO)/tools/bin/smdhtool --create "Manga3DS" "Native manga and webcomic reader" "Manga3DS" $< $@

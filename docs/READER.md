@@ -86,3 +86,27 @@ position, and pan speeds are normalized to logical screen pixels.
 The viewport tests cover both sideways orientations, original top/bottom
 pixel mapping, wide geometry, full-page fit, zoom and touch scrolling.
 Host normal and UBSan tests pass; the CIA cross-build succeeds.
+
+## Nintendo software keyboard capture fix
+
+On the tested New 3DS, libctru 2.7.1's library applet capture crashed
+with an ARM11 data abort at 0x1f4c7800 when opening SWKBD. Both dumps
+11 and 12 resolve to aptConvertScreenForCapture. The application's
+linear framebuffers were readable before the applet transition, but
+the capture operation subsequently used an inaccessible VRAM address.
+Refreshing LCD descriptors before launch alone did not resolve it.
+
+The reader links a narrowly scoped wrapper for
+GSPGPU_ImportDisplayCaptureInfo. During the synchronous SWKBD call only,
+it returns validated application-owned linear framebuffer descriptors,
+prepared in normal 400-sample mode. Other calls retain the original GSP
+implementation. The renderer releases its GPU resources beforehand;
+normal top double-buffering resumes after the applet returns.
+The original Nintendo keyboard, including its locale and touch input,
+is retained; no custom keyboard is included.
+
+Hardware verification: opening X in the extension registry displayed
+the original German Nintendo keyboard; entering "en" and confirming
+returned to the registry with 228 matching entries. No new crash dump
+was generated during this test. Manga search shares the same keyboard
+function, but was not separately exercised in this test.

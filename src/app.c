@@ -202,9 +202,53 @@ static void draw_top(void){
  }
  else memset(fb,0,(size_t)width*height*3);
 }
+/* libctru 2.7.1 saves the VRAM system area before asking GSP for
+ * capture addresses. On this console that operation changes the capture
+ * source to inaccessible VRAM. Keep the known mapped application
+ * framebuffer snapshot for this synchronous SWKBD transition only. */
+static GSPGPU_CaptureInfo keyboard_capture;
+static bool keyboard_capture_active;
+Result __real_GSPGPU_ImportDisplayCaptureInfo(GSPGPU_CaptureInfo *info);
+Result __wrap_GSPGPU_ImportDisplayCaptureInfo(GSPGPU_CaptureInfo *info){
+ if(keyboard_capture_active&&info){
+  *info=keyboard_capture;
+  logline("Keyboard: using mapped application capture");
+  return 0;
+ }
+ return __real_GSPGPU_ImportDisplayCaptureInfo(info);
+}
+static bool capture_readable(const void *p,size_t bytes){
+ u32 address=(u32)p;MemInfo mi;PageInfo pi;
+ return address&&R_SUCCEEDED(svcQueryMemory(&mi,&pi,address))&&
+        (mi.perm&MEMPERM_READ)&&address>=mi.base_addr&&
+        (u64)address+bytes<=(u64)mi.base_addr+mi.size;
+}
+static bool keyboard_capture_prepare(void){
+ if(gfxIsWide()){gfxSetWide(false);wide=false;}
+ reader_gpu_close();
+ gfxSetDoubleBuffering(GFX_TOP,false);
+ draw_top();draw_menu();gfxFlushBuffers();gfxSwapBuffers();gspWaitForVBlank();
+ for(unsigned scr=0;scr<2;scr++){
+  gfxScreen_t screen_id=(gfxScreen_t)scr;
+  u16 a,b;u8 *fb=gfxGetFramebuffer(screen_id,GFX_LEFT,&a,&b);
+  unsigned format=gfxGetScreenFormat(screen_id),bpp=gspGetBytesPerPixel(format);
+  if(!bpp||a!=240||b!=(scr==0?400:320)||!capture_readable(fb,(size_t)a*b*bpp))return false;
+  keyboard_capture.screencapture[scr]=(GSPGPU_CaptureInfoEntry){
+   (u32*)fb,(u32*)fb,format|(1u<<8)|(scr==GFX_TOP?1u<<6:0),240*bpp};
+ }
+ return true;
+}
 static bool keyboard(char *buf,size_t cap){
  SwkbdState k;char tmp[160]={0};swkbdInit(&k,SWKBD_TYPE_NORMAL,2,(int)cap-1);swkbdSetInitialText(&k,buf);
- if(swkbdInputText(&k,tmp,sizeof tmp)!=SWKBD_BUTTON_CONFIRM)return false;
+ if(!keyboard_capture_prepare()){
+  gfxSetDoubleBuffering(GFX_TOP,true);note("Keyboard capture unavailable");logline("Keyboard capture rejected");return false;
+ }
+ keyboard_capture_active=true;
+ SwkbdButton result=swkbdInputText(&k,tmp,sizeof tmp);
+ keyboard_capture_active=false;
+ gfxSetDoubleBuffering(GFX_TOP,true);dirty=true;
+ logline("Nintendo keyboard returned");
+ if(result!=SWKBD_BUTTON_CONFIRM)return false;
  snprintf(buf,cap,"%s",tmp);return true;
 }
 static void complete(void){
