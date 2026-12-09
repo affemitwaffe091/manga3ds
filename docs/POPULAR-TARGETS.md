@@ -29,7 +29,7 @@ The existing webcomic tests remain regressions, not the primary target.
 | Piccoma | 200 | 1 | Not yet verified |
 | Alpha Manga | 202 | 1 | Not yet verified |
 | Mangamo | 200 | 1 | Not yet verified |
-| MANGA Plus Creators | 202 | 2 | Live reader pass (English, host) |
+| MANGA Plus Creators | 202 | 2 | Live reader pass (English, New 3DS) |
 | NamiComi | 200 | 28 | Not yet verified |
 | Manga Draft | 403 | 1 | Not yet verified |
 | Manga Club | 200 | 8 | Not yet verified |
@@ -112,3 +112,9 @@ serialization formats, polymorphism, and full Android dependency
 injection are not implemented. Reversed mutable list support is a
 read-only view; mutation fails rather than silently changing a copy.
 All prior Java/Kotlin, signature and Dark Legacy reader tests passed.
+
+Physical New 3DS verification: installed CIA (1,946,560 bytes), opened
+MANGA Plus Creators, selected English, loaded 30 catalogue titles, one
+chapter (#001), 57 pages, and rendered page 1 using the existing GPU
+reader. All corresponding worker operations returned success. The
+full chapter and Spanish variant have not yet been exhaustively tested.
