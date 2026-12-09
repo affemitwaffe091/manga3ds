@@ -58,4 +58,16 @@ typedef struct {
 int dex_aot_compile_ex(const void *image,size_t size,const char *class_desc,
                        const char *name,const char *signature,const DexAotOptions *options,
                        char **js,char err[256]);
+/* Developer probe for a narrow R8 source-factory pattern. This discovers
+ * constant byte selectors, not full source constructor semantics. Only use
+ * for metadata evaluation after authenticating the APK. */
+#define DEX_FACTORY_MAX 32
+typedef struct {
+ char source[240],field[128];
+ int value;
+} DexFactoryVariant;
+int dex_aot_factory_variants(const void *image,size_t size,const char *factory,
+    DexFactoryVariant variants[DEX_FACTORY_MAX],size_t *count,char err[256]);
+int dex_aot_factory_getter(const void *image,size_t size,const char *factory,
+    size_t index,const char *getter,char **js,char err[256]);
 #endif

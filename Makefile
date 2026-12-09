@@ -64,7 +64,7 @@ READER_SRC := src/app.c src/content_preference.c src/kei_index.c src/kei_apk.c s
 READER_LIBS := -ljansson -L$(DEVKITPRO)/libctru/lib -lcitro2d -lcitro3d
 .PHONY: reader
 reader: build/manga3ds.cia
-build/manga3ds-reader.elf: src/dex_link.inc src/dex_runtime.inc src/dex_try.inc $(READER_SRC) build/embedded.h $(wildcard src/*.h) | check-engine
+build/manga3ds-reader.elf: src/dex_link.inc src/dex_runtime.inc src/dex_try.inc src/dex_factory.inc $(READER_SRC) build/embedded.h $(wildcard src/*.h) | check-engine
 	$(ARM) $(ARMFLAGS) -Wl,--wrap=GSPGPU_ImportDisplayCaptureInfo -o $@ $(READER_SRC) -L$(DEVKITPRO)/portlibs/3ds/lib $(READER_LIBS) $(HW_LIBS)
 build/manga3ds.smdh: 3ds/icon.png
 	mkdir -p build

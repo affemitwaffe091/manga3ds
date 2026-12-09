@@ -43,7 +43,7 @@ static char sourceKey[256],titleKey[4097],chapterKey[65];
 static MangaView view={100,0,0,0};
 static bool busy,dirty=true,wide,wideAllowed,keiRegistry,keiReading,gpuActive,rtl;
 static json_t *keiResult;
-static unsigned filtered[3000],filteredCount;
+static unsigned filtered[3000],filteredCount,registrySelection;
 /* Deliberate persistent opt-in. Never enabled by a downloaded index. */
 static bool includeAdult,contentPrompt;
 static const char *str(json_t *j,const char *k){const char *s=json_string_value(json_object_get(j,k));return s?s:"";}
@@ -170,6 +170,18 @@ static void draw_menu(void){
  }
  printf("%s",names[screen]);if(screen==CATALOG)printf(" | %s %u",mode,sourcePage);puts("");
  if(screen==KEI_RESULT){
+  json_t *variants=json_object_get(keiResult,"sources");
+  if(json_is_array(variants)){
+   unsigned n=json_array_size(variants),start=selected>9?selected-9:0;
+   printf("Factory metadata: %u sources\n",n);
+   for(unsigned i=start;i<n&&i<start+11;i++){
+    json_t *v=json_array_get(variants,i);char name[25],lang[10];
+    safe_text(name,sizeof name,str(v,"name"));safe_text(lang,sizeof lang,str(v,"lang"));
+    printf("%c %-24s %s\n",i==selected?'>':' ',name,lang);
+   }
+   puts("\nOriginal APK metadata verified.\nCatalogue/reader not ready.\nUp/Down: scroll | B: back");
+   return;
+  }
   json_t *v=json_object_get(keiResult,"values");char name[35],base[80];safe_text(name,sizeof name,str(v,"name"));safe_text(base,sizeof base,str(v,"baseUrl"));
   printf("%s\n%s\nLanguage: %s\nLatest: %s\n\nAPK metadata conversion passed.\n",name,base,str(v,"lang"),json_integer_value(json_object_get(v,"latest"))?"yes":"no");
   if(json_is_true(json_object_get(keiResult,"catalogueSupported"))){
@@ -280,7 +292,7 @@ static void complete(void){
  }
  switch(w.action){
  case FETCH_KEI:case FETCH_REGISTRY:keiRegistry=w.action==FETCH_KEI;replace(&registry,w.result);w.result=NULL;screen=REGISTRY;apply_filter();note(keiRegistry?"Experimental APK conversion":"Select source, then A to install");break;
- case PREPARE_KEI:keiReading=false;replace(&keiResult,w.result);w.result=NULL;screen=KEI_RESULT;note("");break;
+ case PREPARE_KEI:keiReading=false;replace(&keiResult,w.result);w.result=NULL;screen=KEI_RESULT;selected=0;note("");break;
  case INSTALL:reload();screen=SOURCES;selected=0;note("Installed. Select source to open.");break;
  case OPEN_SOURCE:keiReading=false;/* fall through */
  case LOAD_CATALOG:replace(&catalog,w.result);w.result=NULL;screen=CATALOG;selected=0;note("");break;
@@ -298,7 +310,7 @@ static void complete(void){
 }
 static void back(void){
  if(screen==KEI_CATALOG){keiReading=false;screen=KEI_RESULT;selected=0;}
- else if(screen==KEI_RESULT){screen=REGISTRY;replace(&keiResult,NULL);}
+ else if(screen==KEI_RESULT){screen=REGISTRY;selected=registrySelection;replace(&keiResult,NULL);}
  else if(screen==REGISTRY||screen==CATALOG){screen=SOURCES;selected=0;}
  else if(screen==CHAPTERS){screen=keiReading?KEI_CATALOG:CATALOG;selected=titleIndex;}
  else if(screen==PAGES){screen=CHAPTERS;selected=chapterIndex;}
@@ -319,6 +331,12 @@ static void input(u32 down,u32 held){
  }
  if(down&KEY_B){back();return;}
  if(screen==KEI_RESULT){
+  unsigned n=json_array_size(json_object_get(keiResult,"sources"));
+  if(n){
+   if((down&KEY_UP)&&selected){selected--;dirty=true;}
+   if((down&KEY_DOWN)&&selected+1<n){selected++;dirty=true;}
+   return;
+  }
   if((down&KEY_A)&&json_is_true(json_object_get(keiResult,"catalogueSupported"))){screen=KEI_CATALOG;selected=0;dirty=true;}
   return;
  }
@@ -369,7 +387,7 @@ static void input(u32 down,u32 held){
  }else if(screen==REGISTRY){
   if(keiRegistry&&!kei_entry_visible(entry(selected),includeAdult)){note("Source hidden by content settings");return;}
   if(keiRegistry)snprintf(sourceKey,sizeof sourceKey,"apk:%s",str(entry(selected),"pkg"));
-  submit(keiRegistry?PREPARE_KEI:INSTALL,0,entry(selected));
+  registrySelection=selected;submit(keiRegistry?PREPARE_KEI:INSTALL,0,entry(selected));
  }
  else if(screen==KEI_CATALOG){
   if(json_is_true(json_object_get(keiResult,"readerSupported"))){titleIndex=selected;snprintf(titleKey,sizeof titleKey,"%s",str(entry(selected),"url"));submit(LOAD_KEI_CHAPTERS,selected,entry(selected));}

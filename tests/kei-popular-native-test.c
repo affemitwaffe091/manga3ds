@@ -1,0 +1,43 @@
+#include "../src/kei_prepare.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static void *readall(const char *p,size_t *n){
+ FILE *f=fopen(p,"rb");if(!f)return NULL;fseek(f,0,SEEK_END);long z=ftell(f);rewind(f);
+ if(z<1||z>8*1024*1024){fclose(f);return NULL;}
+ void *b=malloc(z);if(!b||fread(b,1,z,f)!=(size_t)z){free(b);fclose(f);return NULL;}
+ fclose(f);*n=(size_t)z;return b;
+}
+int main(int argc,char **argv){
+ if(argc!=4)return 2;
+ size_t n;void *b=readall(argv[1],&n);char err[256]={0};
+ json_t *idx=b?kei_index_parse_all(b,n,err):NULL;free(b);
+ if(!idx){fprintf(stderr,"Registry: %s\n",err);return 2;}
+ json_t *meta=NULL,*row;size_t i;json_array_foreach(idx,i,row){
+  const char *pkg=json_string_value(json_object_get(row,"pkg"));
+  if(pkg&&!strcmp(pkg,argv[2]))meta=row;
+ }
+ b=readall(argv[3],&n);
+ json_t *record=meta&&b?kei_prepare_bytes(meta,b,n,NULL,err):NULL;free(b);
+ int rc=1;
+ if(!record)fprintf(stderr,"FAIL %s: %s\n",argv[2],err);
+ else{
+  size_t count=json_array_size(json_object_get(record,"sources"));
+  if(!count)count=1;
+  json_t *expected=json_object_get(meta,"sources");
+  if(json_array_size(expected)!=count){fprintf(stderr,"Source count mismatch\n");goto done;}
+  /* The registry comparison must fail closed even for correctly signed
+   * APKs when a source identity is altered. */
+  json_t *bad=json_deep_copy(meta);
+  if(!bad)goto done;
+  json_t *first=json_array_get(json_object_get(bad,"sources"),0);
+  if(json_object_set_new(first,"name",json_string("mismatched fixture"))){json_decref(bad);goto done;}
+  size_t bytes_len;void *bytes=readall(argv[3],&bytes_len);
+  json_t *wrong=bytes?kei_prepare_bytes(bad,bytes,bytes_len,NULL,err):NULL;
+  free(bytes);json_decref(bad);
+  if(wrong){json_decref(wrong);fprintf(stderr,"Accepted altered source identity\n");goto done;}
+
+  printf("PASS %s variants=%zu state=%s\n",argv[2],count,json_string_value(json_object_get(record,"state")));rc=0;
+ }
+done:json_decref(record);json_decref(idx);return rc;
+}

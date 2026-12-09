@@ -546,3 +546,5 @@ int dex_aot_compile_ex(const void *image,size_t size,const char *cls,const char 
 int dex_aot_compile(const void *image,size_t size,const char *cls,const char *name,const char *sig,char **js,char err[256]){
  return dex_aot_compile_bound(image,size,cls,name,sig,NULL,0,js,err);
 }
+
+#include "dex_factory.inc"

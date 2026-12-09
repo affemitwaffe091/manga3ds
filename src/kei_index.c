@@ -65,16 +65,33 @@ static int resources(json_t *e,Slice s){
   if(f.id==1&&(f.wire!=2||!setstr(e,"apk",f.bytes,512)))return 0;
  return rc==0;
 }
-static int source_lang(Slice s,char lang[21]){
- Field f;int rc;char one[21]="";while((rc=next(&s,&f))>0)if(f.id==3){
-  if(f.wire!=2||!f.bytes.n||f.bytes.n>20||memchr(f.bytes.p,0,f.bytes.n)||*one)return 0;
-  memcpy(one,f.bytes.p,f.bytes.n);one[f.bytes.n]=0;if(!token(one,20))return 0;
+/* Keep bounded source identity metadata for multilingual factory APKs.
+ * Missing identity fields do not affect legacy registry validity. */
+static int source_info(Slice s,char lang[21],json_t *sources,int *complete){
+ Field f;int rc;char one[21]="";json_t *v=json_object();
+ if(!v)return 0;
+ while((rc=next(&s,&f))>0){
+  if(f.id==3){
+   if(f.wire!=2||!f.bytes.n||f.bytes.n>20||memchr(f.bytes.p,0,f.bytes.n)||*one)goto bad;
+   memcpy(one,f.bytes.p,f.bytes.n);one[f.bytes.n]=0;if(!token(one,20))goto bad;
+  }else if(f.id==2){
+   if(f.wire!=2||!setstr(v,"name",f.bytes,256))*complete=0;
+  }else if(f.id==4){
+   if(f.wire!=2||!setstr(v,"baseUrl",f.bytes,2048))*complete=0;
+  }
  }
- if(rc<0||!*one)return 0;
- if(!*lang)strcpy(lang,one);else if(strcmp(lang,one))strcpy(lang,"all");return 1;
+ if(rc<0||!*one)goto bad;
+ if(!*lang)strcpy(lang,one);else if(strcmp(lang,one))strcpy(lang,"all");
+ if(!json_object_get(v,"name")||!json_object_get(v,"baseUrl")||json_array_size(sources)>=32)*complete=0;
+ if(*complete){
+  if(json_object_set_new(v,"lang",json_string(one))||json_array_append(sources,v))goto bad;
+ }
+ json_decref(v);return 1;
+bad:json_decref(v);return 0;
 }
 static json_t *entry(Slice s){
- json_t *e=json_object();if(!e)return NULL;
+ json_t *e=json_object(),*sources=json_array();if(!e||!sources){json_decref(e);json_decref(sources);return NULL;}
+ int complete=1;
  Field f;int rc;char lang[21]="";unsigned seen=0;
  while((rc=next(&s,&f))>0){
   if(f.id>=1&&f.id<=7){unsigned bit=1u<<f.id;if(seen&bit)goto bad;seen|=bit;}
@@ -85,12 +102,13 @@ static json_t *entry(Slice s){
   case 5:if(f.wire||f.number>UINT32_MAX||json_object_set_new(e,"code",json_integer(f.number)))goto bad;break;
   case 6:if(f.wire!=2||!setstr(e,"version",f.bytes,80))goto bad;break;
   case 7:if(f.wire||f.number>3||json_object_set_new(e,"warning",json_integer(f.number)))goto bad;break;
-  case 8:if(f.wire!=2||!source_lang(f.bytes,lang))goto bad;break;
+  case 8:if(f.wire!=2||!source_info(f.bytes,lang,sources,&complete))goto bad;break;
   }
  }
  if(rc<0||!*lang||json_object_set_new(e,"lang",json_string(lang))||!kei_entry_valid(e))goto bad;
- return e;
-bad:json_decref(e);return NULL;
+ if(complete&&json_array_size(sources)>0&&json_object_set(e,"sources",sources))goto bad;
+ json_decref(sources);return e;
+bad:json_decref(sources);json_decref(e);return NULL;
 }
 static json_t *parse_index(const unsigned char *data,size_t len,bool include_adult,char err[256]){
  unsigned char *plain=NULL;json_t *out=NULL;const char *why="Invalid Keiyoushi protobuf index";

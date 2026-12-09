@@ -12,6 +12,56 @@
 #define ABI_VERSION 4
 static const char *str(json_t *e,const char *k){return json_string_value(json_object_get(e,k));}
 static int cancelled(atomic_bool *c){return c&&atomic_load(c);}
+/* Metadata-only support for simple authenticated multilingual factories.
+ * Compare the converted getter results with the registry's source identities
+ * as a multiset: the index is not required to have the factory's order. */
+static json_t *prepare_factory(const apk_extension *apk,const char *hex,json_t *meta,
+    size_t count,atomic_bool *cancel,char err[256]){
+ json_t *expected=json_object_get(meta,"sources"),*sources=json_array(),*out=NULL;
+ uint32_t matched=0;
+ if(!sources||!json_is_array(expected)||json_array_size(expected)!=count||count>DEX_FACTORY_MAX){
+  snprintf(err,256,"Factory source metadata mismatch");goto done;
+ }
+ const char *keys[]={"getName","getLang","getBaseUrl","getSupportsLatest"};
+ for(size_t k=0;k<count;k++){
+  if(cancelled(cancel)){snprintf(err,256,"Cancelled");goto done;}
+  char *fn[4]={0},*js=NULL,*result=NULL;json_t *v=NULL;size_t cap=200;int ok=0;
+  for(unsigned j=0;j<4;j++){
+   if(dex_aot_factory_getter(apk->dex,apk->dex_size,apk->entry_class,k,keys[j],&fn[j],err))goto variant_done;
+   cap+=strlen(fn[j]);
+  }
+  if(cap>1024*1024||!(js=malloc(cap))){snprintf(err,256,"Factory getter memory limit");goto variant_done;}
+  int n=snprintf(js,cap,"JSON.stringify({name:(%s)(),lang:(%s)(),baseUrl:(%s)(),latest:(%s)()})",fn[0],fn[1],fn[2],fn[3]);
+  if(n<0||(size_t)n>=cap){snprintf(err,256,"Factory getter expression limit");goto variant_done;}
+  if(runtime_eval_pure(js,n,cancel,&result,err))goto variant_done;
+  json_error_t je;v=json_loads(result,JSON_REJECT_DUPLICATES,&je);
+  const char *name=str(v,"name"),*lang=str(v,"lang"),*base=str(v,"baseUrl");
+  json_t *latest=json_object_get(v,"latest");
+  if(!name||!lang||!base||!net_valid_url(base)||!json_is_integer(latest)||
+     (json_integer_value(latest)!=0&&json_integer_value(latest)!=1)){
+   snprintf(err,256,"Invalid converted factory getter");goto variant_done;
+  }
+  size_t at;json_t *e;int match=0;
+  json_array_foreach(expected,at,e){
+   const char *en=str(e,"name"),*el=str(e,"lang"),*eb=str(e,"baseUrl");
+   if(!(matched&(UINT32_C(1)<<at))&&en&&el&&eb&&!strcmp(name,en)&&!strcmp(lang,el)&&!strcmp(base,eb)){
+    matched|=UINT32_C(1)<<at;match=1;break;
+   }
+  }
+  if(!match){snprintf(err,256,"Factory getter does not match registry source");goto variant_done;}
+  if(json_array_append(sources,v)){snprintf(err,256,"Factory result allocation");goto variant_done;}
+  ok=1;
+variant_done:
+  json_decref(v);free(js);free(result);for(unsigned j=0;j<4;j++)free(fn[j]);
+  if(!ok)goto done;
+ }
+ out=json_pack("{s:i,s:s,s:s,s:s,s:O,s:O,s:O,s:b,s:b,s:s}",
+  "abi",ABI_VERSION,"state","factory-metadata","entryClass",apk->entry_class,"sha256",hex,"meta",meta,
+  "values",json_array_get(sources,0),"sources",sources,"readerSupported",0,"catalogueSupported",0,
+  "catalogueError","Factory metadata only; reader initialization pending");
+ if(!out)snprintf(err,256,"Factory record allocation");else err[0]=0;
+done:json_decref(sources);return out;
+}
 json_t *kei_prepare_bytes_session(json_t *meta,const void *bytes,size_t len,bool newer,KeiReader **reader,atomic_bool *cancel,char err[256]){
  if(reader)*reader=NULL;KeiReader *session=NULL;char reader_error[256]={0};
  apk_extension apk={0};char *fn[4]={0},*js=NULL,*result=NULL,*cat_expr=NULL;json_t *values=NULL,*out=NULL,*catalogue=NULL;
@@ -27,6 +77,13 @@ json_t *kei_prepare_bytes_session(json_t *meta,const void *bytes,size_t len,bool
  unsigned char hash[32];const mbedtls_md_info_t *md=mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
  if(!md||mbedtls_md(md,bytes,len,hash)){snprintf(err,256,"APK digest failed");goto done;}
  char hex[65];for(unsigned i=0;i<32;i++)snprintf(hex+2*i,3,"%02x",hash[i]);
+ if(json_is_array(json_object_get(meta,"sources"))){
+  DexFactoryVariant *variants=calloc(DEX_FACTORY_MAX,sizeof *variants);size_t count=0;char detail[256];
+  if(!variants){snprintf(err,256,"Factory allocation");goto done;}
+  int is_factory=!dex_aot_factory_variants(apk.dex,apk.dex_size,apk.entry_class,variants,&count,detail);
+  free(variants);
+  if(is_factory){out=prepare_factory(&apk,hex,meta,count,cancel,err);goto done;}
+ }
  size_t cap=200;
  for(unsigned i=0;i<4;i++){
   if(cancelled(cancel)){snprintf(err,256,"Cancelled");goto done;}
@@ -49,9 +106,14 @@ json_t *kei_prepare_bytes_session(json_t *meta,const void *bytes,size_t len,bool
  json_error_t je;values=json_loads(result,JSON_REJECT_DUPLICATES,&je);
  const char *name=str(values,"name"),*lang=str(values,"lang"),*base=str(values,"baseUrl");
  json_t *latest=json_object_get(values,"latest");
- if(!name||strcmp(name,str(meta,"name"))||!lang||strcmp(lang,str(meta,"lang"))||!base||!net_valid_url(base)||
+ json_t *identities=json_object_get(meta,"sources");
+ json_t *identity=json_array_size(identities)==1?json_array_get(identities,0):NULL;
+ const char *expected_name=str(identity?identity:meta,"name"),*expected_lang=str(identity?identity:meta,"lang");
+ const char *expected_base=identity?str(identity,"baseUrl"):NULL;
+ if(!name||!expected_name||strcmp(name,expected_name)||!lang||!expected_lang||strcmp(lang,expected_lang)||
+    !base||!net_valid_url(base)||(identity&&(!expected_base||strcmp(base,expected_base)))||
     !json_is_integer(latest)||(json_integer_value(latest)!=0&&json_integer_value(latest)!=1)){
-  snprintf(err,256,"Converted getters do not match registry metadata");goto done;
+  snprintf(err,256,"Converted getters do not match registry source metadata");goto done;
  }
  free(result);result=NULL;
  if(session)catalogue=kei_reader_catalogue(session,cancel,cat_error);
