@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Adapted from the user-owned AnimeTail3DS network development APK parser. */
 #include "kei_apk.h"
+#include "apk_v2.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,7 +36,7 @@ static int name_is(const uint8_t *name, size_t size, const char *target)
     return size == strlen(target) && !memcmp(name, target, size);
 }
 
-static int zip_find(const uint8_t *file, size_t size, zip_member *xml, zip_member *dex)
+static int zip_find(const uint8_t *file, size_t size, size_t signed_end, zip_member *xml, zip_member *dex)
 {
     if (size < 22 || size > APK_MAX_BYTES) return 0;
     size_t end = size - 22;
@@ -71,18 +72,18 @@ static int zip_find(const uint8_t *file, size_t size, zip_member *xml, zip_membe
         unsigned flags = read16(p + 8);
         size_t local = read32(p + 42);
         if (member->data || read16(p + 34) || (flags & ~0x080eu) ||
-            !range(directory, local, 30) || read32(file + local) != 0x04034b50) return 0;
+            !range(signed_end, local, 30) || read32(file + local) != 0x04034b50) return 0;
         const uint8_t *header = file + local;
         unsigned method = read16(p + 10);
         if ((method != 0 && method != 8) || read16(header + 6) != flags ||
             read16(header + 8) != method || read16(header + 26) != length) return 0;
         size_t offset = local + 30;
-        if (!range(directory, offset, (size_t)length + read16(header + 28)) ||
+        if (!range(signed_end, offset, (size_t)length + read16(header + 28)) ||
             memcmp(file + offset, name, length)) return 0;
         offset += length + read16(header + 28);
         uint32_t compressed = read32(p + 20), plain = read32(p + 24);
         if (!plain || plain > (member == dex ? APK_MAX_DEX : MANIFEST_LIMIT) ||
-            !range(directory, offset, compressed) || (!method && plain != compressed))
+            !range(signed_end, offset, compressed) || (!method && plain != compressed))
             return 0;
         *member = (zip_member){file + offset, compressed, plain, read32(p + 16), method};
     }
@@ -287,7 +288,18 @@ int apk_extension_open(apk_extension *apk, const void *data, size_t size, char *
     *apk = (apk_extension){0};
     zip_member xml = {0}, dex = {0};
     const char *why = "Invalid APK archive, limits exceeded, or multidex APK";
-    if (data && zip_find(data, size, &xml, &dex)) {
+    /* Certificate SHA-256 from the official repository's repo.json. The
+     * second pin is the DER public key extracted from that certificate. */
+    static const ApkSignerPin pin = {
+        {0x9a,0xdd,0x65,0x5a,0x78,0xe9,0x6c,0x4e,0xc7,0xa5,0x3e,0xf8,0x9d,0xcc,0xb5,0x57,0xcb,0x5d,0x76,0x74,0x89,0xfa,0xc5,0xe7,0x85,0xd6,0x71,0xa5,0xa7,0x5d,0x4d,0xa2},
+        {0xba,0x4f,0xd5,0x66,0x82,0xa0,0x28,0x35,0x0b,0x87,0x41,0xae,0x72,0xe2,0x86,0xe5,0xa1,0x36,0x81,0xdb,0x14,0x93,0xb5,0x0b,0x93,0x4d,0x54,0x53,0x74,0x36,0x9b,0xbc}
+    };
+    size_t signed_end;
+    if (!apk_v2_verify(data,size,&pin,&signed_end)) {
+        if (cap) snprintf(error,cap,"APK signer, signed content, or v2 profile rejected");
+        return 0;
+    }
+    if (zip_find(data, size, signed_end, &xml, &dex)) {
         uint8_t *payload = extract(&xml);
         int valid = payload ? manifest(apk, payload, xml.size) : 0;
         free(payload);

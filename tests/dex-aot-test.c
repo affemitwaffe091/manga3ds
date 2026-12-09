@@ -14,7 +14,20 @@ static int emit(const void *d,size_t n,const char *cls,const char *name,const ch
  printf("if((%s)(%s)!==(%s))throw Error('%s mismatch');\n",js,args,expected,name);free(js);return 0;
 }
 int main(int argc,char **argv){
- if(argc!=3)return 2;size_t n;void *b=readall(argv[1],&n);if(!b)return 2;
+ if(argc!=3&&argc!=4)return 2;size_t n;void *b=readall(argv[1],&n);if(!b)return 2;
+ /* Mutate three authenticated regions and the signing-block footer.
+  * Each archive must fail at the signer gate, before ZIP extraction. */
+ unsigned char *raw=b;
+ if(n<54)return 2;
+ size_t directory=raw[n-6]|(uint32_t)raw[n-5]<<8|(uint32_t)raw[n-4]<<16|(uint32_t)raw[n-3]<<24;
+ if(directory<32||directory>=n-22)return 2;
+ const size_t changed[]={17,directory,directory-1,n-14};
+ for(unsigned i=0;i<sizeof(changed)/sizeof(*changed);i++){
+  apk_extension rejected;char reason[256];
+  raw[changed[i]]^=1;
+  if(apk_extension_open(&rejected,b,n,reason,sizeof(reason))||!strstr(reason,"signer"))return 1;
+  raw[changed[i]]^=1;
+ }
  apk_extension apk;char err[256];if(!apk_extension_open(&apk,b,n,err,sizeof err)){fprintf(stderr,"%s\n",err);free(b);return 1;}free(b);
  fprintf(stderr,"APK %s %u %s (%zu DEX bytes)\n",apk.package,apk.version_code,apk.entry_class,apk.dex_size);
  int rc=0;rc|=emit(apk.dex,apk.dex_size,apk.entry_class,"getName","()Ljava/lang/String;","null","'Pepper&Carrot'");
@@ -43,6 +56,12 @@ int main(int argc,char **argv){
          "if(url({types:[119,45],fields:{}},chapter)!=='https://www.peppercarrot.com/en/chapter01')throw Error('original getChapterUrl');}\n",js);free(js);
  }
  apk_extension_close(&apk);
+ if(argc==4){
+  b=readall(argv[3],&n);if(!b)return 2;
+  if(!apk_extension_open(&apk,b,n,err,sizeof(err))){fprintf(stderr,"second APK: %s\n",err);free(b);return 1;}
+  fprintf(stderr,"Verified second APK %s version %u\n",apk.package,apk.version_code);
+  apk_extension_close(&apk);free(b);
+ }
  b=readall(argv[2],&n);if(!b)return 2;
  rc|=emit(b,n,"LCalc;","arithmetic","(II)I","7,3","20");
  rc|=emit(b,n,"LCalc;","arithmetic","(II)I","-7,3","-1");

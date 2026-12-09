@@ -18,7 +18,7 @@ the intended architecture.
   from our AnimeTail3DS network-development parser; GPL-3.0 notice
   retained in `src/kei_apk.*` and `docs/GPL-3.0.txt`). Rejects
   multidex, unsupported compression, malformed metadata, mismatched
-  package/version. Does not verify APK signing certificates yet.
+  package/version. Publisher verification was added after the initial hardware test (see below).
 * Native C method-level DEX-to-JavaScript AOT compiler. Generates actual
   control-flow code from original DEX instructions; it does not embed an
   interpreter or a hand-written provider. Supported subset: move,
@@ -64,8 +64,7 @@ The current real APK has 71,424 DEX bytes and a generated entry class
    and HTML engine; no arbitrary Android APIs or filesystem access.
 3. Compare catalogue/search, chapters, page URLs and decoded image
    output for an original, authorized comic extension against upstream.
-4. Implement package signature verification against a pinned publisher
-   certificate, cache integrity, update/rollback, isolated sources,
+4. Extend signature profile coverage, cache integrity, update/rollback, isolated sources,
    cancellation, unsupported-extension reporting and resource tests.
 5. Test actual Old 3DS RAM/CPU budget separately. No release or general
    extension compatibility claim until end-to-end testing succeeds.
@@ -155,3 +154,21 @@ source, fetch a chapter list or enable APK reading in the UI.
 The host suite also checks overridden and superclass methods, shadowed fields,
 recursive dependencies, unsupported class initialization and incomplete chapter
 models. Hardware verification of this milestone is pending.
+
+## APK verification
+
+Before reading the manifest or inflating DEX, Manga3DS verifies an Android
+APK Signature Scheme v2 signature and the signed APK regions. The verifier
+uses the certificate SHA-256 from the official repository metadata and the
+public key SHA-256 extracted from the matching DER certificate. Certificate
+rotation requires an explicit pin update. A single RSA PKCS#1 SHA-256 signer,
+one certificate and comment-free single-disk ZIPs are supported. Other signer
+profiles fail closed. Local file headers and compressed data must fit entirely
+before the signing block. The archive digest in the cache still identifies the
+exact download. Cache records remain metadata-only and are never executed.
+
+Host tests use Pepper&Carrot 1.6.1 and xkcd 1.6.2, plus modified copies of the
+Pepper&Carrot archive. Host builds need mbedTLS crypto headers and library
+(`HOST_MBEDTLS_CFLAGS` and `HOST_MBEDTLS_LIBS` can override system defaults).
+References: [publisher metadata](https://github.com/keiyoushi/extensions/blob/repo/repo.json)
+and [Android v2 specification](https://source.android.com/docs/security/features/apksigning/v2).
