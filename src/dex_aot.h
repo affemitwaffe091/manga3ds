@@ -27,11 +27,16 @@ int dex_aot_compile_resumable(const void *image,size_t size,const char *class_de
  * arguments (receiver first for instance methods). Array/host helpers are
  * private to the generated bundle. */
 enum { DEX_HOST_VIRTUAL, DEX_HOST_SUPER, DEX_HOST_DIRECT, DEX_HOST_STATIC,
-       DEX_HOST_INTERFACE, DEX_HOST_NEW, DEX_HOST_SGET, DEX_HOST_CAST };
+       DEX_HOST_INTERFACE, DEX_HOST_NEW, DEX_HOST_SGET, DEX_HOST_CAST,
+       DEX_HOST_TYPE, DEX_HOST_SEED,
+       DEX_HOST_PROFILE=0x100 }; /* Only an authenticated, explicitly selected ABI profile. */
 typedef struct {
  unsigned kind;
  const char *owner,*member,*signature,*function;
 } DexHostBinding;
+typedef struct {
+ const char *owner,*method,*signature,*key;
+} DexHostCallback;
 typedef struct {
  const DexProperty *properties; size_t property_count;
  /* A non-NULL point with NULL owner/method allows only synchronous
@@ -42,6 +47,13 @@ typedef struct {
   * The synthetic receiver has identity but NO usable instance state.
   * Any field access fails, so this is not Android source initialization. */
  unsigned stateless_receiver;
+ /* Optional authenticated ABI profile: internal shared framework replacements,
+  * explicit receiver field seeds, callback entry points, and input adaptation.
+  * Never populate from extension metadata. No profile defaults are enabled. */
+ unsigned trusted_profile;
+ unsigned fuel;
+ const DexHostCallback *callbacks; size_t callback_count;
+ const char *input_adapter;
 } DexAotOptions;
 int dex_aot_compile_ex(const void *image,size_t size,const char *class_desc,
                        const char *name,const char *signature,const DexAotOptions *options,

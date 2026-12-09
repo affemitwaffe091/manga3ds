@@ -102,5 +102,11 @@ int main(int argc,char **argv){
  else{printf("if((%s)()!==123)throw Error('Inherited entry');\n",js);free(js);}
  if(dex_aot_compile_ex(b,n,"LCalc$ConcreteSource;","readState","()I",&stateless,&js,err))rc=1;
  else{printf("{let failed=false;try{(%s)()}catch{failed=true}if(!failed)throw Error('Uninitialized receiver read');}\n",js);free(js);}
+ rc|=emit(b,n,"LCalc;","caughtDivision","(I)I","0","71");
+ rc|=emit(b,n,"LCalc;","caughtDivision","(I)I","3","8");
+ rc|=emit(b,n,"LCalc;","caughtLong","(J)I","0n","72");
+ rc|=emit(b,n,"LCalc;","finallyDivision","(I)I","0","7");
+ rc|=emit(b,n,"LCalc;","finallyDivision","(I)I","3","9");
+ rc|=emit(b,n,"LCalc;","nestedCatch","(I)I","0","23");
  free(b);if(!rc)puts("console.log('DEX AOT generated JS tests PASS');");return rc;
 }

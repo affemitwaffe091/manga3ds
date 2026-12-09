@@ -158,3 +158,48 @@ int runtime_eval_pure(const char *source,size_t len,atomic_bool *cancel,char **j
  if(rc)snprintf(err,256,"AOT result size or allocation");
 done:if(r.ctx)JS_FreeContext(r.ctx);JS_FreeRuntime(r.rt);return rc;
 }
+
+static int eval_aot_network(const char *source,size_t len,bool newer,atomic_bool *cancel,
+                            const char *fixture,char **json,char err[256]){
+ *json=NULL;if(!source||!len||len>1024*1024){snprintf(err,256,"AOT JS size limit");return -1;}
+ Runtime r={0};atomic_init(&r.cancel,false);r.external_cancel=cancel;
+ r.rt=JS_NewRuntime2(&allocs,NULL);if(!r.rt){snprintf(err,256,"AOT runtime allocation");return -1;}
+ JS_SetMemoryLimit(r.rt,(newer?48:12)*1024*1024);JS_SetMaxStackSize(r.rt,192*1024);
+ JS_SetInterruptHandler(r.rt,interrupted,&r);r.ctx=JS_NewContext(r.rt);int rc=-1;
+ if(!r.ctx){snprintf(err,256,"AOT context allocation");goto done;}
+ JSContext *c=r.ctx;JS_SetContextOpaque(c,&r);begin(&r);
+ JSValue g=JS_GetGlobalObject(c);
+ JS_SetPropertyStr(c,g,"__nativeURL",JS_NewCFunction(c,manga_url,"__nativeURL",4));
+ JS_SetPropertyStr(c,g,"__decode",JS_NewCFunction(c,native_decode,"__decode",1));
+ JS_SetPropertyStr(c,g,"__encode",JS_NewCFunction(c,native_encode,"__encode",1));
+ if(fixture){
+  JSValue f=JS_ParseJSON(c,fixture,strlen(fixture),"fixture.json");
+  if(JS_IsException(f)){exception(c,err);JS_FreeValue(c,g);goto done;}
+  JS_SetPropertyStr(c,g,"__aotFixture",f);
+ }else JS_SetPropertyStr(c,g,"__nativeFetch",JS_NewCFunction(c,native_fetch,"__nativeFetch",4));
+ JS_FreeValue(c,g);
+ if(eval(c,polyfills,polyfills_len,"polyfills.js",err)||eval(c,dependencies,dependencies_len,"deps.js",err)||
+    eval(c,nativeurl,nativeurl_len,"native-url.js",err))goto done;
+ const char *bridge="globalThis.__aotFetch=(url,headers)=>{"
+   "const r=typeof __aotFixture!=='undefined'?__aotFixture[url]:__nativeFetch(url,'GET',headers,undefined);"
+   "if(!r||!Number.isInteger(r.status)||typeof r.url!=='string')throw Error('Missing HTTP response');"
+   "return {status:r.status,url:r.url,text:typeof r.text==='string'?r.text:__decode(r.body)};};";
+ if(eval(c,bridge,strlen(bridge),"aot-network.js",err))goto done;
+ JSValue v=JS_Eval(c,source,len,"aot-reader.js",JS_EVAL_TYPE_GLOBAL);
+ if(JS_IsException(v)){trace(&r,"AOT evaluation error",len);exception(c,err);goto done;}
+ trace(&r,"AOT evaluation done",len);
+ if(!JS_IsString(v)){snprintf(err,256,"AOT result must be JSON string");JS_FreeValue(c,v);goto done;}
+ size_t n;const char *text=JS_ToCStringLen(c,&n,v);
+ if(text&&n<=2*1024*1024){*json=malloc(n+1);if(*json){memcpy(*json,text,n);(*json)[n]=0;rc=0;}}
+ if(text)JS_FreeCString(c,text);JS_FreeValue(c,v);
+ if(rc)snprintf(err,256,"AOT result size or allocation");
+done:if(r.ctx)JS_FreeContext(r.ctx);JS_FreeRuntime(r.rt);return rc;
+}
+int runtime_eval_aot(const char *source,size_t len,bool newer,atomic_bool *cancel,char **json,char err[256]){
+ return eval_aot_network(source,len,newer,cancel,NULL,json,err);
+}
+#ifndef __3DS__
+int runtime_eval_aot_fixture(const char *source,size_t len,const char *fixture,char **json,char err[256]){
+ return eval_aot_network(source,len,true,NULL,fixture,json,err);
+}
+#endif

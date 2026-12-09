@@ -13,4 +13,10 @@ void runtime_set_cancel_flag(Runtime *r,atomic_bool *flag);
 const char *runtime_fixture_bundle(size_t *len);
 const char *runtime_fixture_meta(void);
 int runtime_eval_pure(const char *source,size_t len,atomic_bool *cancel,char **json,char err[256]);
+/* Isolated AOT execution with bounded native HTTPS and HTML/URL adapters.
+ * Source must be freshly generated from an authenticated APK. */
+int runtime_eval_aot(const char *source,size_t len,bool newer,atomic_bool *cancel,char **json,char err[256]);
+#ifndef __3DS__
+int runtime_eval_aot_fixture(const char *source,size_t len,const char *fixture,char **json,char err[256]);
+#endif
 #endif

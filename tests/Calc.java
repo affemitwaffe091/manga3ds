@@ -61,4 +61,9 @@ public class Calc {
   public int readState(){return state;}
  }
  public static final class ConcreteSource extends Source {}
+
+ public static int caughtDivision(int x){try{return 24/x;}catch(ArithmeticException e){return 71;}}
+ public static int caughtLong(long x){try{return (int)(24L/x);}catch(RuntimeException e){return 72;}}
+ public static int finallyDivision(int x){int n=0;try{n=18/x;}catch(ArithmeticException e){n=4;}finally{n+=3;}return n;}
+ public static int nestedCatch(int x){try{try{return 6/x;}catch(IllegalArgumentException e){return 19;}}catch(RuntimeException e){return 23;}}
 }

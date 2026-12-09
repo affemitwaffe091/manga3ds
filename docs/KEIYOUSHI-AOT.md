@@ -255,3 +255,53 @@ live networking. Do not equate this static catalogue success with arbitrary
 Keiyoushi compatibility, search, chapter fetching, image playback or O3DS
 support. OkHttp/Jsoup, exception handlers, full interface dispatch and
 persistent source state remain open.
+
+## Milestone 3: first end-to-end converted reader
+
+The signed Dark Legacy Comics 1.6.1 (106001) APK now compiles its original
+getMangaUpdate, getPageList and imageRequest methods in addition to the
+metadata and catalogue methods. No source-specific scraping rules are
+implemented in C or handwritten JavaScript. The generated DEX code supplies
+the HTML selectors, request construction, chapter extraction, sorting,
+deduplication, page URLs and image request.
+
+This milestone deliberately gates the first live reader behind an exact
+authenticated APK and DEX digest compatibility profile in kei_profile_dark.h.
+It adapts the generated Keiyoushi framework client/await service and seeds
+its concurrency map; it is not general source construction. Its request
+bridge supports bounded public HTTPS GET with the existing TLS/network
+checks. Cookies, arbitrary interceptors, cache semantics, arbitrary HTTP
+methods and general asynchronous coroutine scheduling are not implemented.
+The supported coroutineScope/async path is immediate-completion and runs
+sequentially on the reader worker. Date conversion uses UTC. Other APKs
+remain catalogue or metadata probes, and old 3DS live reading is disabled.
+
+Compiler/runtime additions include bounded DEX exception tables and typed
+Java exception dispatch (runtime/validation failures cannot be caught as
+Java exceptions), const-class, extra numeric/string/collection operations,
+explicit external-type bindings, authenticated receiver field seeds and
+registered callbacks. The Java, HTTP and DOM bindings are separated from
+the Keiyoushi models. Jsoup adapters implement a subset using the existing
+HTML parser and URL resolver, not the complete Java API. Live converted
+execution uses isolated QuickJS contexts with a 48 MiB N3DS heap limit.
+Generated live methods remain in memory; no executable code is loaded from
+the SD diagnostic cache. ABI 4 diagnostics are optional: failure to write
+or replace a FAT cache record no longer blocks reading.
+
+Host verification on DroidDeck:
+* Existing signed APK, native AOT Java/exception, Kotlin suspension and
+  authenticated catalogue regression tests pass.
+* scripts/test-kei-reader.sh tests the signed APK with controlled HTML
+  fixtures, including exception fallback, sorting, duplicate removal,
+  special chapters and relative URL resolution.
+* scripts/test-kei-reader.sh --live fetched 1,000 real chapters; first was
+  "#1000: Reality Bites: Part Nine". The original page code returned
+  https://www.darklegacycomics.com/comics/1000.jpg and the converted image
+  request downloaded 772,959 bytes, decoded to 1008x2863 pixels.
+* Native ARM11 CIA cross-build succeeded.
+
+The next goal is generalizing the authenticated framework bindings beyond
+one pinned APK: discover common framework structures safely, support source
+initialization and broader Kotlin/OkHttp/Jsoup behavior, and test additional
+unmodified sources. This milestone does not claim general Keiyoushi
+compatibility or persistent installation of the converted extensions.

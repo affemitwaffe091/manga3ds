@@ -1,0 +1,66 @@
+#ifndef MANGA_DEX_JAVA_MORE_H
+#define MANGA_DEX_JAVA_MORE_H
+#include "dex_java.h"
+#define LIST "Ljava/util/List;"
+#define ALIST "Ljava/util/ArrayList;"
+#define MAP "Ljava/util/Map;"
+#define COLL "Lkotlin/collections/CollectionsKt;"
+#define BOX "Lkotlin/coroutines/jvm/internal/Boxing;"
+#define KRESULT "Lkotlin/Result;"
+#define KRESULT_COMP "Lkotlin/Result$Companion;"
+#define SPILL "Lkotlin/coroutines/jvm/internal/SpillingKt;"
+#define DATE_FMT "Ljava/time/format/DateTimeFormatter;"
+#define DATE_LOCAL "Ljava/time/LocalDate;"
+#define DATE_ZONE "Ljava/time/ZoneId;"
+#define DATE_ZONED "Ljava/time/ZonedDateTime;"
+#define DATE_INSTANT "Ljava/time/Instant;"
+#define JAVA_MORE_BINDINGS \
+ {DEX_HOST_VIRTUAL,ALIST,"size","()I","v=>hostData(v,'list').items.length"}, \
+ {DEX_HOST_VIRTUAL,ALIST,"get","(I)Ljava/lang/Object;","(v,i)=>{const a=hostData(v,'list').items;if(!Number.isInteger(i)||i<0||i>=a.length)throw javaError('IndexOutOfBoundsException');return a[i]}"}, \
+ {DEX_HOST_VIRTUAL,ALIST,"add","(Ljava/lang/Object;)Z","(v,x)=>{const a=hostData(v,'list');if(!a.mutable||!ref(x)||a.items.length>=16384)throw Error('ArrayList add');a.items.push(x);return 1}"}, \
+ {DEX_HOST_CAST,ALIST,NULL,NULL,"v=>hostIs(v,'list')"}, \
+ {DEX_HOST_INTERFACE,LIST,"iterator","()Ljava/util/Iterator;","v=>hostTag('iterator',{list:hostData(v,'list'),at:0})"}, \
+ {DEX_HOST_INTERFACE,"Ljava/util/Set;","iterator","()Ljava/util/Iterator;","v=>hostTag('iterator',{list:hostData(v,'list'),at:0})"}, \
+ {DEX_HOST_STATIC,COLL,"asReversed","(" LIST ")" LIST,"v=>hostTag('list',{items:hostData(v,'list').items.slice().reverse(),mutable:false})"}, \
+ {DEX_HOST_STATIC,COLL,"throwIndexOverflow","()V","()=>{throw javaError('ArithmeticException','Index overflow')}"}, \
+ {DEX_HOST_STATIC,COLL,"listOfNotNull","(Ljava/lang/Object;)" LIST,"v=>hostTag('list',{items:v===0?[]:[v],mutable:false})"}, \
+ {DEX_HOST_STATIC,COLL,"sortedWith","(Ljava/lang/Iterable;Ljava/util/Comparator;)" LIST,"(v,c)=>hostTag('list',{items:hostData(v,'list').items.slice().sort((a,b)=>callback('compare',c,a,b)),mutable:false})"}, \
+ {DEX_HOST_NEW,"Ljava/util/HashSet;",NULL,NULL,"()=>hostTag('set',{items:new Set()})"}, \
+ {DEX_HOST_DIRECT,"Ljava/util/HashSet;","<init>","()V","v=>{hostData(v,'set')}"}, \
+ {DEX_HOST_VIRTUAL,"Ljava/util/HashSet;","add","(Ljava/lang/Object;)Z","(v,x)=>{const s=hostData(v,'set').items;if(s.has(x))return 0;if(s.size>=16384)throw Error('Set limit');s.add(x);return 1}"}, \
+ {DEX_HOST_STATIC,"Ljava/lang/Integer;","valueOf","(I)Ljava/lang/Integer;","v=>hostTag('number',{kind:'int',value:v|0})"}, \
+ {DEX_HOST_STATIC,"Ljava/lang/Long;","valueOf","(J)Ljava/lang/Long;","v=>hostTag('number',{kind:'long',value:v})"}, \
+ {DEX_HOST_STATIC,"Ljava/lang/Float;","valueOf","(F)Ljava/lang/Float;","v=>hostTag('number',{kind:'float',value:Math.fround(v)})"}, \
+ {DEX_HOST_STATIC,"Ljava/lang/Float;","parseFloat","(Ljava/lang/String;)F","v=>{if(typeof v!=='string'||!v.trim()||!/^[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fFdD]?$/.test(v.trim()))throw javaError('NumberFormatException');return Math.fround(Number(v.trim().replace(/[fFdD]$/,'')))}"}, \
+ {DEX_HOST_CAST,"Ljava/lang/Number;",NULL,NULL,"v=>hostIs(v,'number')"}, \
+ {DEX_HOST_VIRTUAL,"Ljava/lang/Number;","longValue","()J","v=>{const n=hostData(v,'number');if(n.kind==='long')return n.value;return BigInt(Math.trunc(n.value))}"}, \
+ {DEX_HOST_VIRTUAL,"Ljava/lang/Number;","intValue","()I","v=>Number(BigInt.asIntN(32,BigInt(Math.trunc(Number(hostData(v,'number').value)))))"}, \
+ {DEX_HOST_STATIC,BOX,"boxBoolean","(Z)Ljava/lang/Boolean;","v=>hostConstant(v?'true':'false','boolean',{value:!!v})"}, \
+ {DEX_HOST_STATIC,"Lkotlin/TuplesKt;","to","(Ljava/lang/Object;Ljava/lang/Object;)Lkotlin/Pair;","(a,b)=>hostTag('pair',{first:a,second:b})"}, \
+ {DEX_HOST_STATIC,"Lkotlin/collections/MapsKt;","mapOf","([Lkotlin/Pair;)" MAP,"v=>{const entries=[];for(const p of arrValues(v)){hostData(p,'pair');const k=p.first,x=p.second;const i=entries.findIndex(e=>e.key===k||hostIs(k,'number')&&hostIs(e.key,'number')&&e.key.kind===k.kind&&e.key.value===k.value);if(i<0)entries.push({key:k,value:x});else entries[i].value=x}return hostTag('map',{entries})}"}, \
+ {DEX_HOST_INTERFACE,MAP,"size","()I","v=>hostData(v,'map').entries.length"}, \
+ {DEX_HOST_INTERFACE,MAP,"entrySet","()Ljava/util/Set;","v=>hostTag('list',{items:hostData(v,'map').entries.map(e=>hostTag('entry',e)),mutable:false})"}, \
+ {DEX_HOST_CAST,"Ljava/util/Map$Entry;",NULL,NULL,"v=>hostIs(v,'entry')"}, \
+ {DEX_HOST_INTERFACE,"Ljava/util/Map$Entry;","getKey","()Ljava/lang/Object;","v=>hostData(v,'entry').key"}, \
+ {DEX_HOST_INTERFACE,"Ljava/util/Map$Entry;","getValue","()Ljava/lang/Object;","v=>hostData(v,'entry').value"}, \
+ {DEX_HOST_VIRTUAL,"Ljava/util/concurrent/ConcurrentHashMap;","putIfAbsent","(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;","(v,k,x)=>{const m=hostData(v,'concurrentMap').map;if(m.has(k))return m.get(k);if(m.size>=128)throw Error('Map limit');m.set(k,x);return 0}"}, \
+ {DEX_HOST_VIRTUAL,"Ljava/util/concurrent/ConcurrentHashMap;","remove","(Ljava/lang/Object;)Ljava/lang/Object;","(v,k)=>{const m=hostData(v,'concurrentMap').map,x=m.get(k)??0;m.delete(k);return x}"}, \
+ {DEX_HOST_STATIC,"Lkotlin/comparisons/ComparisonsKt;","compareValues","(Ljava/lang/Comparable;Ljava/lang/Comparable;)I","(a,b)=>{if(a===b)return 0;if(a===0)return -1;if(b===0)return 1;const x=hostData(a,'number').value,y=hostData(b,'number').value;return x<y?-1:x>y?1:Number.isNaN(x)?(Number.isNaN(y)?0:1):Number.isNaN(y)?-1:Object.is(x,-0)&&Object.is(y,0)?-1:Object.is(x,0)&&Object.is(y,-0)?1:0}"}, \
+ {DEX_HOST_STATIC,"Lkotlin/text/StringsKt;","replace$default","(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Ljava/lang/String;","(s,a,b,ignore,mask,markerArg)=>{if(mask&4)ignore=0;if(ignore||typeof s!=='string'||typeof a!=='string'||typeof b!=='string'||!a)throw Error('Unsupported replace');return s.split(a).join(b)}"}, \
+ {DEX_HOST_STATIC,SPILL,"nullOutSpilledVariable","(Ljava/lang/Object;)Ljava/lang/Object;","v=>0"}, \
+ {DEX_HOST_SGET,KRESULT,"Companion",KRESULT_COMP,"()=>hostConstant('Result.Companion','resultCompanion',{})"}, \
+ {DEX_HOST_STATIC,KRESULT,"constructor-impl","(Ljava/lang/Object;)Ljava/lang/Object;","v=>v"}, \
+ {DEX_HOST_STATIC,KRESULT,"isFailure-impl","(Ljava/lang/Object;)Z","v=>Number(!!v?.[failure])"}, \
+ {DEX_HOST_STATIC,"Lkotlin/ResultKt;","createFailure","(Ljava/lang/Throwable;)Ljava/lang/Object;","v=>({[failure]:true,error:v})"}, \
+ {DEX_HOST_SGET,"Ljava/util/Locale;","ENGLISH","Ljava/util/Locale;","()=>hostConstant('Locale.ENGLISH','locale',{name:'en'})"}, \
+ {DEX_HOST_STATIC,DATE_FMT,"ofPattern","(Ljava/lang/String;Ljava/util/Locale;)" DATE_FMT,"(p,l)=>{hostData(l,'locale');if(p!=='[MMMM][MMM] d, yyyy'&&p!=='yyyy-MM-dd')throw Error('Unsupported date format');return hostTag('dateFmt',{pattern:p})}"}, \
+ {DEX_HOST_VIRTUAL,DATE_FMT,"getZone","()" DATE_ZONE,"v=>{hostData(v,'dateFmt');return 0}"}, \
+ {DEX_HOST_STATIC,DATE_LOCAL,"parse","(Ljava/lang/CharSequence;" DATE_FMT ")" DATE_LOCAL,"(s,f)=>{const p=hostData(f,'dateFmt').pattern;let y,m,d;if(p==='yyyy-MM-dd'){const a=/^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(s);if(a){y=+a[1];m=+a[2]-1;d=+a[3]}}else{const a=/^([A-Za-z]+) (\\d{1,2}), (\\d{4})$/.exec(s);if(a){m=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(a[1].slice(0,3).toLowerCase());d=+a[2];y=+a[3]}}const t=Date.UTC(y,m,d),dt=new Date(t);if(!Number.isFinite(t)||dt.getUTCFullYear()!==y||dt.getUTCMonth()!==m||dt.getUTCDate()!==d)throw javaError('DateTimeParseException','Invalid date');return hostTag('date',{time:t})}"}, \
+ {DEX_HOST_STATIC,DATE_ZONE,"systemDefault","()" DATE_ZONE,"()=>hostConstant('UTC','zone',{name:'UTC'})"}, \
+ {DEX_HOST_VIRTUAL,DATE_LOCAL,"atStartOfDay","(" DATE_ZONE ")" DATE_ZONED,"(v,z)=>{hostData(z,'zone');return hostTag('zoned',{time:hostData(v,'date').time})}"}, \
+ {DEX_HOST_INTERFACE,"Ljava/time/chrono/ChronoZonedDateTime;","toInstant","()" DATE_INSTANT,"v=>hostTag('instant',{time:hostData(v,'zoned').time})"}, \
+ {DEX_HOST_VIRTUAL,DATE_INSTANT,"toEpochMilli","()J","v=>BigInt(hostData(v,'instant').time)"}, \
+ {DEX_HOST_SGET,"Lkotlin/time/Duration;","Companion","Lkotlin/time/Duration$Companion;","()=>hostConstant('Duration.Companion','durationCompanion',{})"}, \
+ {DEX_HOST_SGET,"Lkotlin/time/DurationUnit;","MINUTES","Lkotlin/time/DurationUnit;","()=>hostConstant('Minutes','durationUnit',{name:'minutes'})"}, \
+ {DEX_HOST_STATIC,"Lkotlin/time/DurationKt;","toDuration","(ILkotlin/time/DurationUnit;)J","(v,u)=>{hostData(u,'durationUnit');return BigInt(v)*120000000000n}"}
+#endif
