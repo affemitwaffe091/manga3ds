@@ -161,3 +161,24 @@ respectively. These are live observations, not controlled throughput
 guarantees. Page 7 rendered correctly and page 8 prefetched successfully.
 Host range equality and cancellation tests passed. No isolated benchmark
 of each tuning parameter or old-model hardware test was performed.
+
+### Two-stage anti-aliasing (Ani3DS-inspired)
+
+Ani3DS uses an intermediate decoder output size for large video frames,
+then linear GPU filtering for the final display size (vp/vp.c,
+video_setup). For still manga images we independently adapt that
+two-stage approach using an area-weighted RGB box prefilter rather than
+the MVD video scaler, which can discard lines.
+
+The reader selects independent power-of-two reduction factors for each
+source axis from the actual physical framebuffer sampling density.
+Original dimensions still determine viewport geometry. The GPU uses
+the filtered texture for the final linear scale; the original decoded
+page stays in memory. Panning reuses textures, and changing zoom or
+rotation rebuilds them only when the reduction factors change.
+Wide mode preserves additional horizontal detail. Odd dimensions use
+exact area overlap weights, and existing tile halos prevent seams.
+Allocation failure falls back to original-resolution textures.
+
+Host checkerboard, odd-edge, rotation, zoom, wide-mode and viewport
+tests pass, including UBSan for the prefilter.

@@ -6,12 +6,14 @@
 #include <stdint.h>
 #include <stdio.h>
 #include "reader_gpu.h"
+#include "reader_scale.h"
+#include <stdlib.h>
 #define TILE 510
 #define TILE_LIMIT 128
 #define TEXTURE_LIMIT (12u*1024u*1024u)
 typedef struct { C3D_Tex tex; Tex3DS_SubTexture sub; unsigned x,y,w,h; } Tile;
 static Tile tiles[TILE_LIMIT];
-static unsigned count,target_width;
+static unsigned count,target_width,filter_x,filter_y,texture_w,texture_h;
 static bool initialized,unavailable,attempted;
 static C3D_RenderTarget *target;
 static void gpu_log(const char *msg){
@@ -24,7 +26,7 @@ static unsigned morton(unsigned x,unsigned y){
 void reader_gpu_reset(void){
  if(initialized)C3D_FrameSync();
  for(unsigned i=0;i<count;i++)C3D_TexDelete(&tiles[i].tex);
- count=0;attempted=false;if(!target)target_width=0;
+ count=0;attempted=false;filter_x=filter_y=texture_w=texture_h=0;if(!target)target_width=0;
 }
 void reader_gpu_close(void){
  reader_gpu_reset();
@@ -73,21 +75,33 @@ static bool upload(const MangaImage *im){
 fail:reader_gpu_reset();attempted=true;return false;
 }
 int reader_gpu_draw(const MangaImage *im,MangaView *v,unsigned width,uint8_t *fb){
- if(!im||!im->rgb||!fb||!ensure(width)||!upload(im))return -1;
+ if(!im||!im->rgb||!fb||!ensure(width))return -1;
  MangaLayout l;if(manga_view_layout(im,v,width,240,1,&l))return -1;
+ unsigned fx,fy;reader_scale_factors(im,&l,v->rotate,&fx,&fy);
+ if(fx!=filter_x||fy!=filter_y){
+  reader_gpu_reset();filter_x=fx;filter_y=fy;
+  MangaImage reduced={0};const MangaImage *tex=im;
+  if((fx>1||fy>1)&&!reader_scale_box(im,fx,fy,&reduced))tex=&reduced;
+  texture_w=tex->w;texture_h=tex->h;
+  bool loaded=upload(tex);free(reduced.rgb);
+  if(!loaded){filter_x=fx;filter_y=fy;return -1;}
+  char info[100];snprintf(info,sizeof info,"prefilter %ux%u -> %ux%u",fx,fy,texture_w,texture_h);gpu_log(info);
+ }
+ if(!count)return -1;
  if(!C3D_FrameBegin(C3D_FRAME_SYNCDRAW)){gpu_log("frame begin failed");return -1;}
  C2D_TargetClear(target,0);C3D_FrameDrawOn(target);
  C2D_SceneSize(240,width,true);C2D_ViewReset();
  C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
  /* Scale in the screen's logical coordinates, including wide-mode's
   * double horizontal sample density. Rotation transforms tile centres. */
- float aspect=width==800?2.f:1.f,sx=l.w/(aspect*l.sw),sy=(float)l.h/l.sh;
+ unsigned sw=(v->rotate&1)?texture_h:texture_w,sh=(v->rotate&1)?texture_w:texture_h;
+ float aspect=width==800?2.f:1.f,sx=l.w/(aspect*sw),sy=(float)l.h/sh;
  /* Citro2D uses the same cached 400x240 logical projection for both
   * tilted 400- and 800-sample screen targets. Do not double-scale it. */
  bool ok=true;
  for(unsigned i=0;i<count;i++){
   Tile *t=&tiles[i];float x=t->x+t->w*.5f,y=t->y+t->h*.5f,rx=x,ry=y;
-  switch(v->rotate){case 1:rx=im->h-y;ry=x;break;case 2:rx=im->w-x;ry=im->h-y;break;case 3:rx=y;ry=im->w-x;break;}
+  switch(v->rotate){case 1:rx=texture_h-y;ry=x;break;case 2:rx=texture_w-x;ry=texture_h-y;break;case 3:rx=y;ry=texture_w-x;break;}
   float cx=l.x/aspect+rx*sx,cy=l.y+ry*sy;
   float qw=t->w*((v->rotate&1)?sy:sx),qh=t->h*((v->rotate&1)?sx:sy);
   float bw=(v->rotate&1)?qh:qw,bh=(v->rotate&1)?qw:qh;

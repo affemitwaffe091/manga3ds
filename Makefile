@@ -60,7 +60,7 @@ build/manga3ds-hw.cia: build/manga3ds-hw.elf build/manga3ds-hw.smdh build/manga3
 .PHONY: hardware-cia
 hardware-cia: build/manga3ds-hw.cia
 
-READER_SRC := src/app.c src/content_preference.c src/kei_index.c src/kei_apk.c src/apk_v2.c src/dex_aot.c src/kei_prepare.c src/kei_catalog.c src/kei_reader.c src/kei_text_page.c src/runtime.c src/urlhost.c src/net.c src/registry.c src/image.c src/viewport.c src/reader_gpu.c src/reader_progress.c $(QJS_SRC)
+READER_SRC := src/app.c src/content_preference.c src/kei_index.c src/kei_apk.c src/apk_v2.c src/dex_aot.c src/kei_prepare.c src/kei_catalog.c src/kei_reader.c src/kei_text_page.c src/runtime.c src/urlhost.c src/net.c src/registry.c src/image.c src/viewport.c src/reader_scale.c src/reader_gpu.c src/reader_progress.c $(QJS_SRC)
 READER_LIBS := -ljansson -L$(DEVKITPRO)/libctru/lib -lcitro2d -lcitro3d
 .PHONY: reader
 reader: build/manga3ds.cia
@@ -95,3 +95,8 @@ aot-reuse-test: build/aot-reuse-test
 	build/aot-reuse-test
 build/aot-reuse-test: tests/aot-reuse-test.c src/runtime.c src/urlhost.c src/net.c $(QJS_SRC) build/embedded.h $(wildcard src/*.h) | check-engine
 	$(CC) $(COMMON) -UNDEBUG -o $@ $(filter %.c,$^) -lcurl -lm -pthread
+
+.PHONY: reader-scale-test
+reader-scale-test:
+	$(CC) -std=c11 -O2 -o build/reader-scale-test tests/reader-scale-test.c src/reader_scale.c
+	build/reader-scale-test
