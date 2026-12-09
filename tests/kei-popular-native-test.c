@@ -1,4 +1,5 @@
 #include "../src/kei_prepare.h"
+#include "../src/image.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,13 +10,46 @@ static void *readall(const char *p,size_t *n){
  fclose(f);*n=(size_t)z;return b;
 }
 int main(int argc,char **argv){
- if(argc!=4)return 2;
+ if(argc!=4&&argc!=5)return 2;
  size_t n;void *b=readall(argv[1],&n);char err[256]={0};
  json_t *idx=b?kei_index_parse_all(b,n,err):NULL;free(b);
  if(!idx){fprintf(stderr,"Registry: %s\n",err);return 2;}
  json_t *meta=NULL,*row;size_t i;json_array_foreach(idx,i,row){
   const char *pkg=json_string_value(json_object_get(row,"pkg"));
   if(pkg&&!strcmp(pkg,argv[2]))meta=row;
+ }
+ if(argc==5){
+  if(!meta){json_decref(idx);return 2;}
+  char *end=NULL;unsigned long variant=strtoul(argv[4],&end,10);
+  if(!end||*end||variant>=32){json_decref(idx);return 2;}
+  b=readall(argv[3],&n);
+  if(!b){json_decref(idx);return 2;}
+  if(net_init(NULL)){free(b);json_decref(idx);return 2;}
+  KeiReader *reader=NULL;
+  json_t *cat=kei_prepare_factory_catalogue_bytes(meta,b,n,variant,true,&reader,NULL,err);
+  size_t count=json_array_size(json_object_get(cat,"mangas"));
+  int rc=count?0:1;
+  if(count)printf("LIVE %s variant=%lu titles=%zu next=%d\n",argv[2],variant,count,json_is_true(json_object_get(cat,"hasNextPage")));
+  else fprintf(stderr,"FAIL LIVE %s: %s\n",argv[2],err);
+  if(count&&kei_reader_ready(reader)){
+   json_t *ch=kei_reader_list(reader,false,json_array_get(json_object_get(cat,"mangas"),0),NULL,err);
+   size_t nc=json_array_size(json_object_get(ch,"items"));
+   json_t *pages=nc?kei_reader_list(reader,true,json_array_get(json_object_get(ch,"items"),0),NULL,err):NULL;
+   size_t np=json_array_size(json_object_get(pages,"items"));
+   unsigned char *bytes=NULL;size_t len=0;MangaImage img={0};char detail[128]={0};
+   if(!np||kei_reader_image(reader,json_array_get(json_object_get(pages,"items"),0),NULL,&bytes,&len,err)||
+      manga_image_decode(bytes,len,manga_image_limit(true),&img,detail)){
+    fprintf(stderr,"FAIL READER %s: %s %s\n",argv[2],err,detail);rc=1;
+   }else printf("READER PASS %s chapters=%zu pages=%zu decoded=%ux%u bytes=%zu\n",argv[2],nc,np,img.w,img.h,len);
+   free(bytes);manga_image_free(&img);json_decref(pages);json_decref(ch);
+  }else if(strstr(argv[2],".mangapluscreators")){fprintf(stderr,"Reader expected\n");rc=1;}
+  kei_reader_close(reader);json_decref(cat);
+  /* Out-of-range and old-model requests must fail before any live fetch. */
+  cat=kei_prepare_factory_catalogue_bytes(meta,b,n,32,true,NULL,NULL,err);
+  if(cat){json_decref(cat);rc=1;}
+  cat=kei_prepare_factory_catalogue_bytes(meta,b,n,variant,false,NULL,NULL,err);
+  if(cat){json_decref(cat);rc=1;}
+  free(b);json_decref(idx);net_exit();return rc;
  }
  b=readall(argv[3],&n);
  json_t *record=meta&&b?kei_prepare_bytes(meta,b,n,NULL,err):NULL;free(b);

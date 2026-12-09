@@ -15,7 +15,7 @@ The existing webcomic tests remain regressions, not the primary target.
 
 | Target | Homepage HTTP | Metadata variants | Reading |
 | --- | ---: | ---: | --- |
-| WEBTOON | 200 | 7 | Not yet verified |
+| WEBTOON | 200 | 7 | Live catalogue (English) |
 | MANGA Plus | 200 | 9 | Not yet verified |
 | VIZ | 200 | 2 | Not yet verified |
 | K MANGA | 403 | 1 | Not yet verified |
@@ -29,7 +29,7 @@ The existing webcomic tests remain regressions, not the primary target.
 | Piccoma | 200 | 1 | Not yet verified |
 | Alpha Manga | 202 | 1 | Not yet verified |
 | Mangamo | 200 | 1 | Not yet verified |
-| MANGA Plus Creators | 202 | 2 | Not yet verified |
+| MANGA Plus Creators | 202 | 2 | Live reader pass (English, host) |
 | NamiComi | 200 | 28 | Not yet verified |
 | Manga Draft | 403 | 1 | Not yet verified |
 | Manga Club | 200 | 8 | Not yet verified |
@@ -40,7 +40,7 @@ All 20 original APKs downloaded, authenticated and passed production
 metadata validation in QuickJS on DroidDeck (102 source variants).
 Eighteen homepages returned 2xx; K MANGA and Manga Draft returned 403.
 HTTP status is recorded, not treated as proof of a defunct service.
-No live catalogue/chapter/image pass is claimed for any of these 20.
+Subsequent live catalogue and reader results are recorded below.
 
 ## Development changes
 
@@ -79,3 +79,36 @@ shared HTTP URL builders and preference APIs. Count a target as a
 successful reader only after live catalogue, chapter list, page list
 and at least one publicly accessible image decode succeed; validate
 on physical N3DS hardware separately.
+
+## Live factory reading milestone
+
+The 20 original APK metadata regressions remain green. The first
+English variant of WEBTOON v1.6.5 returns 30 live catalogue titles
+(hasNextPage=true). MANGA Plus Creators v1.6.2 returns 30 live catalogue
+titles; a public creator-published chapter returns 57 pages, and its
+original image request downloads a 492224-byte image decoded at
+1280x1813. These were verified using the production preparation,
+QuickJS, native HTTPS and image decoder on DroidDeck. Run
+`scripts/test-popular-native.sh --live` to reproduce.
+
+The language list now accepts A on supported APK versions to open the
+selected concrete source. The APK is downloaded and authenticated again;
+the selected variant is resolved from the original DEX, source identities
+are revalidated, and ABI bindings remain pinned by package/version and
+both APK/DEX digests. The reader session is retained on the worker only.
+WEBTOON remains catalogue-only, and both catalogues expose only their
+first page for now. MANGA Plus Creators supports the reader path; only
+the English variant and a single free chapter's first image were tested.
+One-based original page indices are preserved in requests and validated
+against the array position for that reviewed profile.
+
+The new JSON decoder runs original Kotlin generated deserializers:
+descriptor initialization, named field indices, int/string/boolean
+fields, nested generated serializers, array-list serializers, and
+lazy callbacks. It binds the reviewed APK's injected Json service to
+a bounded decoder, ignores unrecognized keys, and rejects missing
+required fields and incompatible primitive types. Encoding, general
+serialization formats, polymorphism, and full Android dependency
+injection are not implemented. Reversed mutable list support is a
+read-only view; mutation fails rather than silently changing a copy.
+All prior Java/Kotlin, signature and Dark Legacy reader tests passed.

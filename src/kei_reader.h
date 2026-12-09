@@ -8,6 +8,10 @@ typedef struct KeiReader KeiReader;
  * separately pinned DEX digest is checked before any internal ABI binding. */
 KeiReader *kei_reader_compile(const apk_extension *apk,const char *archive_hash,bool newer,char err[256]);
 json_t *kei_reader_catalogue(KeiReader *r,atomic_bool *cancel,char err[256]);
+bool kei_factory_catalogue_available(const apk_extension *apk,const char *hex);
+KeiReader *kei_factory_reader_compile(const apk_extension *apk,const char *hex,size_t variant,
+    bool newer,atomic_bool *cancel,char err[256]);
+bool kei_reader_ready(const KeiReader *r);
 void kei_reader_close(KeiReader *r);
 json_t *kei_reader_list(KeiReader *r,bool pages,json_t *input,atomic_bool *cancel,char err[256]);
 int kei_reader_image(KeiReader *r,json_t *page,atomic_bool *cancel,unsigned char **bytes,size_t *len,char err[256]);

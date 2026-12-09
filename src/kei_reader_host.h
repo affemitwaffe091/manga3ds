@@ -35,5 +35,6 @@
  {DEX_HOST_VIRTUAL,CHAPTER_PAGE,"getImageUrl","()Ljava/lang/String;","v=>hostData(v,'page').imageUrl??0"}, \
  {DEX_HOST_TYPE,HTTP_SOURCE,NULL,NULL,"1"}, \
  {DEX_HOST_SUPER,HTTP_SOURCE,"headersBuilder","()" HTTP_HEADERS_BUILDER,"v=>hostTag('headersBuilder',{headers:Object.create(null)})"}, \
- {DEX_HOST_VIRTUAL,HTTP_SOURCE,"getHeaders","()" HTTP_HEADERS,"v=>hostTag('headers',{headers:{...hostData(callback('headers',v),'headersBuilder').headers}})"}
+ {DEX_HOST_VIRTUAL,HTTP_SOURCE,"getHeaders","()" HTTP_HEADERS,"v=>hostTag('headers',{headers:{...hostData(callback('headers',v),'headersBuilder').headers}})"}, \
+ {DEX_HOST_TYPE,"Leu/kanade/tachiyomi/source/ConfigurableSource;",NULL,NULL,"1"}
 #endif

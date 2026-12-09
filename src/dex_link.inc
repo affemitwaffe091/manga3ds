@@ -219,6 +219,7 @@ static int array_type(const Dex *d,unsigned type,unsigned *kind,unsigned *compon
   else if(type_eq(d,i,"Lkotlin/Pair;"))*kind=5;
   else if(type_eq(d,i,"Leu/kanade/tachiyomi/source/model/UpdateStrategy;"))*kind=6;
   else if(type_eq(d,i,"Ljava/lang/StackTraceElement;"))*kind=7;
+  else if(type_eq(d,i,"Lkotlin/Lazy;"))*kind=8;
   else return 0;
   return 1;
  }
@@ -272,6 +273,11 @@ static int emit_static(const Dex *d,Bundle *b,Out *o,unsigned op,unsigned reg,un
  Member m;
  if(!resolve(d,owner,ref,1,&m)||!(m.flags&8)||(m.flags&0x40))return 0;
  unsigned declared_owner=u16(d->b+d->fo+8*m.id);
+ if(op<0x67&&n<DESCRIPTOR_LIMIT){
+  char sig[DESCRIPTOR_LIMIT];memcpy(sig,desc,n);sig[n]=0;
+  const DexHostBinding *h=host_binding(d,b,DEX_HOST_PROFILE|DEX_HOST_SGET,declared_owner,u32(f+4),sig);
+  if(h)return (m.flags&16)&&add(o,"r[%u]=(%s)()??0;",reg,h->function);
+ }
  if(!plan_init(d,b,declared_owner))return 0;
  add(o,"init(%u);",declared_owner);
  if(op<0x67)return add(o,"r[%u]=statics[%u]??0;",reg,m.id);

@@ -80,5 +80,10 @@
  {DEX_HOST_VIRTUAL,DOM_EL,"previousElementSiblings","()" DOM_ELS,"(v)=>{const e=hostData(v,'element');return hostTag('list',{items:e.q(e.n).prevAll().toArray().map(n=>hostTag('element',{q:e.q,n,base:e.base})),mutable:false})}"}, \
  {DEX_HOST_VIRTUAL,DOM_ELS,"select","(Ljava/lang/String;)" DOM_ELS,"(v,s)=>{const a=[],seen=new Set();for(const e of hostData(v,'list').items)for(const n of e.q(e.n).find(jsoupSelector(s)).toArray()){if(seen.has(n))continue;seen.add(n);a.push(hostTag('element',{q:e.q,n,base:e.base}));if(a.length>16384)throw Error('DOM selection limit')}return hostTag('list',{items:a,mutable:false})}"}, \
  {DEX_HOST_NEW,"Leu/kanade/tachiyomi/network/HttpException;",NULL,NULL,"()=>javaError('IOException')"}, \
- {DEX_HOST_DIRECT,"Leu/kanade/tachiyomi/network/HttpException;","<init>","(I)V","(e,c)=>{e.message='HTTP '+c}" }
+ {DEX_HOST_DIRECT,"Leu/kanade/tachiyomi/network/HttpException;","<init>","(I)V","(e,c)=>{e.message='HTTP '+c}" }, \
+ {DEX_HOST_VIRTUAL,HTTP_URL,"pathSegments","()Ljava/util/List;","v=>{const p=new URL(hostData(v,'httpUrl').url).pathname;return hostTag('list',{items:p.slice(1).split('/').map(s=>decodeURIComponent(s)),mutable:false})}"}, \
+ {DEX_HOST_VIRTUAL,HTTP_URL,"host","()Ljava/lang/String;","v=>new URL(hostData(v,'httpUrl').url).hostname"}, \
+ {DEX_HOST_VIRTUAL,HTTP_REQUEST_BUILDER,"header","(Ljava/lang/String;Ljava/lang/String;)" HTTP_REQUEST_BUILDER,"(v,k,x)=>{const h=hostData(v,'requestBuilder').headers;if(typeof k!=='string'||typeof x!=='string'||!/^[A-Za-z0-9-]+$/.test(k)||/[\\r\\n\\x00]/.test(x)||x.length>4096)throw Error('Invalid header');h[k.toLowerCase()]=x;return v}"}, \
+ {DEX_HOST_NEW,"Ljava/lang/Exception;",NULL,NULL,"()=>javaError('Exception')"}, \
+ {DEX_HOST_DIRECT,"Ljava/lang/Exception;","<init>","(Ljava/lang/String;)V"," (e,s)=>{if(!javaMatches(e,2)||typeof s!=='string')throw Error('Invalid exception');e.message=s}"}
 #endif

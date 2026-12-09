@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-struct KeiReader{char *catalogue,*chapter,*page,*image;bool newer,text_pages;};
+struct KeiReader{char *catalogue,*chapter,*page,*image;bool newer,text_pages,one_based_pages;};
 static const char *str(json_t *j,const char *key){return json_string_value(json_object_get(j,key));}
 static int hash_matches(const void *p,size_t n,const char *expected){
  const mbedtls_md_info_t *md=mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
@@ -15,6 +15,34 @@ static int hash_matches(const void *p,size_t n,const char *expected){
  if(!md||mbedtls_md(md,p,n,hash))return 0;
  for(unsigned i=0;i<32;i++)snprintf(hex+2*i,3,"%02x",hash[i]);
  return !strcmp(hex,expected);
+}
+/* Reviewed multilingual factory ABI profiles; catalogue-only or full reader.
+ * Factory selectors are discovered from the authenticated DEX at runtime. */
+typedef struct {
+ const char *package,*apk_sha,*dex_sha,*concrete,*framework,*map_field,*await_owner;
+ uint32_t version;bool full_reader;
+} FactoryCatalogueProfile;
+static const FactoryCatalogueProfile factory_catalogues[]={
+ {"eu.kanade.tachiyomi.extension.all.webtoons",
+  "574b4dfb46ef7ac64e0ab862ca80b645f27f0aecab8c8729ac22da840e5d9710",
+  "bda51eb61c69a15c2ac9bcfe7dffe1171d8cd0ae530973f7dd9ff1d773866600",
+  "Ly;","Ly;","e","Lb1;",106005},
+ {"eu.kanade.tachiyomi.extension.all.mangapluscreators",
+  "0d712a6d309bc285c37847aa378ec84e76e77f101fe537443be0dedc267ae8c1",
+  "2b575836728b1571ebe2cc77435980a2a9d3f35b3e42791ecead59881067f8fd",
+  "Lo;","Lc0;","b","Lq1;",106002,true}
+};
+static const FactoryCatalogueProfile *factory_profile(const apk_extension *apk,const char *hex){
+ if(!apk||!hex||strcmp(apk->entry_class,DARK_ENTRY))return NULL;
+ for(size_t i=0;i<sizeof factory_catalogues/sizeof *factory_catalogues;i++){
+  const FactoryCatalogueProfile *p=factory_catalogues+i;
+  if(!strcmp(apk->package,p->package)&&apk->version_code==p->version&&
+     !strcmp(hex,p->apk_sha)&&hash_matches(apk->dex,apk->dex_size,p->dex_sha))return p;
+ }
+ return NULL;
+}
+bool kei_factory_catalogue_available(const apk_extension *apk,const char *hex){
+ return factory_profile(apk,hex)!=NULL;
 }
 void kei_reader_close(KeiReader *r){if(r){free(r->catalogue);free(r->chapter);free(r->page);free(r->image);free(r);}}
 KeiReader *kei_reader_compile(const apk_extension *apk,const char *archive_hash,bool newer,char err[256]){
@@ -88,6 +116,64 @@ json_t *kei_reader_catalogue(KeiReader *r,atomic_bool *cancel,char err[256]){
  if(!result)return NULL;
  json_t *out=kei_catalog_validate(result,err);json_decref(result);return out;
 }
+KeiReader *kei_factory_reader_compile(const apk_extension *apk,const char *hex,size_t variant,
+    bool newer,atomic_bool *cancel,char err[256]){
+ const FactoryCatalogueProfile *p=factory_profile(apk,hex);
+ if(!newer||!p){snprintf(err,256,"No verified factory catalogue ABI for this APK/device");return NULL;}
+ DexFactoryVariant *v=calloc(DEX_FACTORY_MAX,sizeof *v);size_t n=0;
+ if(!v){snprintf(err,256,"Factory allocation");return NULL;}
+ KeiReader *out=NULL,*r=calloc(1,sizeof *r);
+ if(!r){free(v);snprintf(err,256,"Factory reader allocation");return NULL;}r->newer=newer;
+ if(dex_aot_factory_variants(apk->dex,apk->dex_size,apk->entry_class,v,&n,err))goto done;
+ if(variant>=n||strcmp(v[variant].source,p->concrete)||!v[variant].field[0]){
+  snprintf(err,256,"Unsupported concrete factory variant");goto done;
+ }
+ DexHostBinding bindings[sizeof reader_common_bindings/sizeof *reader_common_bindings+5];
+ memcpy(bindings,reader_common_bindings,sizeof reader_common_bindings);
+ size_t count=sizeof reader_common_bindings/sizeof *reader_common_bindings;
+ char seed[32];snprintf(seed,sizeof seed,"()=>%d",v[variant].value);
+ bindings[count++]=(DexHostBinding){DEX_HOST_PROFILE|DEX_HOST_SEED,v[variant].source,v[variant].field,"B",seed};
+ bindings[count++]=(DexHostBinding){DEX_HOST_PROFILE|DEX_HOST_SEED,p->framework,p->map_field,"Ljava/util/concurrent/ConcurrentHashMap;","()=>hostTag('concurrentMap',{map:new Map()})"};
+ bindings[count++]=(DexHostBinding){DEX_HOST_PROFILE|DEX_HOST_VIRTUAL,p->framework,"getClient","()" HTTP_CLIENT,"v=>{if(v!==sourceReceiver)throw Error('Unexpected source');return hostTag('client',{})}"};
+ bindings[count++]=(DexHostBinding){DEX_HOST_PROFILE|DEX_HOST_STATIC,p->await_owner,"a",FRAMEWORK_AWAIT_SIG,FRAMEWORK_AWAIT};
+ DexHostCallback cb[]={
+  {v[variant].source,"headersBuilder","()" HTTP_HEADERS_BUILDER,"headers"},
+  {"Le0;","invoke","(Ljava/lang/Object;)Ljava/lang/Object;","invoke1"},
+  {"Ll0;","invoke","(Ljava/lang/Object;)Ljava/lang/Object;","invoke1"},
+  {"Lx;","invoke","(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;","invoke2"},
+  {"Ly;","invoke","(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;","invoke2"},
+  {"Ld1;","deserialize","(" SER_DEC ")Ljava/lang/Object;","deserialize"},
+  {"Lj1;","deserialize","(" SER_DEC ")Ljava/lang/Object;","deserialize"},
+  {"Lr0;","deserialize","(" SER_DEC ")Ljava/lang/Object;","deserialize"},
+  {"Ls;","invoke","()Ljava/lang/Object;","invoke0"},
+  {"Lu0;","deserialize","(" SER_DEC ")Ljava/lang/Object;","deserialize"},
+  {"Lx0;","deserialize","(" SER_DEC ")Ljava/lang/Object;","deserialize"}
+ };
+ /* Only this reviewed APK uses the injected Json service binding. */
+ if(p->full_reader)bindings[count++]=(DexHostBinding){DEX_HOST_PROFILE|DEX_HOST_SGET,"Lq;","a",SER_JSON,"()=>hostConstant('Json.injected','jsonCodec',{})"};
+ DexSuspendPoint point={0};
+ DexAotOptions opts={.bindings=bindings,.binding_count=count,.suspend=&point,.stateless_receiver=1,
+  .trusted_profile=1,.fuel=5000000,.properties=kei_chapter_properties,
+  .property_count=KEI_CHAPTER_PROPERTY_COUNT,.callbacks=cb,.callback_count=1};
+ if(cancel&&atomic_load(cancel)){snprintf(err,256,"Cancelled");goto done;}
+ if(dex_aot_compile_ex(apk->dex,apk->dex_size,v[variant].source,"getPopularManga",
+    "(ILkotlin/coroutines/Continuation;)Ljava/lang/Object;",&opts,&r->catalogue,err))goto done;
+ if(p->full_reader){
+  opts.callback_count=sizeof cb/sizeof *cb;opts.input_adapter=READER_CHAPTER_INPUT;
+  if(dex_aot_compile_ex(apk->dex,apk->dex_size,v[variant].source,"getMangaUpdate",
+      "(" SMANGA "Ljava/util/List;ZZLkotlin/coroutines/Continuation;)Ljava/lang/Object;",&opts,&r->chapter,err))goto done;
+  opts.input_adapter=READER_PAGE_INPUT;
+  if(dex_aot_compile_ex(apk->dex,apk->dex_size,v[variant].source,"getPageList",
+      "(" CHAPTER "Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",&opts,&r->page,err))goto done;
+  opts.suspend=NULL;opts.callback_count=1;opts.input_adapter=READER_IMAGE_INPUT;
+  if(dex_aot_compile_ex(apk->dex,apk->dex_size,v[variant].source,"imageRequest",
+      "(" CHAPTER_PAGE ")" HTTP_REQUEST,&opts,&r->image,err))goto done;
+  r->one_based_pages=true;
+ }
+ out=r;r=NULL;err[0]=0;
+done:kei_reader_close(r);free(v);return out;
+}
+bool kei_reader_ready(const KeiReader *r){return r&&r->chapter&&r->page&&r->image;}
 static int text_ok(json_t *v,size_t cap,int empty){
  const char *s=json_string_value(v);
  if(!s||(!empty&&!*s)||json_string_length(v)>cap||strlen(s)!=json_string_length(v))return 0;
@@ -105,7 +191,7 @@ static json_t *list_impl(KeiReader *r,bool pages,json_t *input,atomic_bool *canc
   if(pages){
    if(!text_ok(json_object_get(x,"url"),4096,1)||!text_ok(json_object_get(x,"imageUrl"),4096,0)||
       !(net_valid_url(str(x,"imageUrl"))||(r->text_pages&&kei_text_url_valid(str(x,"imageUrl"))))||!json_is_integer(json_object_get(x,"index"))||
-      json_integer_value(json_object_get(x,"index"))!=(json_int_t)i)goto invalid;
+      json_integer_value(json_object_get(x,"index"))!=(json_int_t)i+(r->one_based_pages?1:0))goto invalid;
    char name[48];snprintf(name,sizeof name,"Page %zu",i+1);
    if(json_object_set_new(x,"name",json_string(name)))goto invalid;
   }else if(!text_ok(json_object_get(x,"url"),4096,0)||!text_ok(json_object_get(x,"name"),1024,0)||

@@ -59,6 +59,9 @@ variant_done:
   "abi",ABI_VERSION,"state","factory-metadata","entryClass",apk->entry_class,"sha256",hex,"meta",meta,
   "values",json_array_get(sources,0),"sources",sources,"readerSupported",0,"catalogueSupported",0,
   "catalogueError","Factory metadata only; reader initialization pending");
+ if(out&&json_object_set_new(out,"factoryCatalogueAvailable",json_boolean(kei_factory_catalogue_available(apk,hex)))){
+  json_decref(out);out=NULL;
+ }
  if(!out)snprintf(err,256,"Factory record allocation");else err[0]=0;
 done:json_decref(sources);return out;
 }
@@ -133,6 +136,48 @@ json_t *kei_prepare_bytes_session(json_t *meta,const void *bytes,size_t len,bool
  if(!out)snprintf(err,256,"AOT record allocation");else err[0]=0;
  if(out&&reader){*reader=session;session=NULL;}
 done:kei_reader_close(session);json_decref(catalogue);json_decref(values);free(cat_expr);free(js);free(result);for(unsigned i=0;i<4;i++)free(fn[i]);apk_extension_close(&apk);return out;
+}
+/* Reauthenticate on explicit language selection. Do not execute cached JS
+ * or accept a class/selector supplied by the UI or the remote registry. */
+json_t *kei_prepare_factory_catalogue_bytes(json_t *meta,const void *bytes,size_t len,size_t variant,
+    bool newer,KeiReader **reader,atomic_bool *cancel,char err[256]){
+ if(reader)*reader=NULL;
+ apk_extension apk={0};json_t *record=NULL,*out=NULL;KeiReader *session=NULL;
+ if(!kei_entry_valid(meta)||!newer||cancelled(cancel)){
+  snprintf(err,256,"Invalid/cancelled factory catalogue request");return NULL;
+ }
+ if(!apk_extension_open(&apk,bytes,len,err,256))return NULL;
+ if(strcmp(apk.package,str(meta,"pkg"))||apk.version_code!=(uint32_t)json_integer_value(json_object_get(meta,"code"))){
+  snprintf(err,256,"APK package/version does not match index");goto done;
+ }
+ unsigned char hash[32];char hex[65];const mbedtls_md_info_t *md=mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+ if(!md||mbedtls_md(md,bytes,len,hash)){snprintf(err,256,"APK digest failed");goto done;}
+ for(unsigned i=0;i<32;i++)snprintf(hex+2*i,3,"%02x",hash[i]);
+ if(!kei_factory_catalogue_available(&apk,hex)){snprintf(err,256,"No verified factory catalogue ABI");goto done;}
+ size_t count=json_array_size(json_object_get(meta,"sources"));
+ if(!count||variant>=count){snprintf(err,256,"Invalid factory source selection");goto done;}
+ record=prepare_factory(&apk,hex,meta,count,cancel,err);
+ if(!record)goto done;
+ session=kei_factory_reader_compile(&apk,hex,variant,newer,cancel,err);
+ if(!session)goto done;
+ out=kei_reader_catalogue(session,cancel,err);
+ if(out&&json_object_set_new(out,"readerSupported",json_boolean(kei_reader_ready(session)))){
+  json_decref(out);out=NULL;snprintf(err,256,"Catalogue allocation");
+ }
+ if(out&&reader){*reader=session;session=NULL;}
+done:kei_reader_close(session);json_decref(record);apk_extension_close(&apk);return out;
+}
+json_t *kei_prepare_factory_catalogue(json_t *meta,size_t variant,bool newer,KeiReader **reader,atomic_bool *cancel,char err[256]){
+ if(reader)*reader=NULL;
+ if(!kei_entry_valid(meta)||!newer){snprintf(err,256,"Invalid factory catalogue request");return NULL;}
+ NetBudget budget={cancel,net_now()+30000,0,0};Response r={0};char detail[160];
+ if(net_request(&budget,str(meta,"apk"),"GET",NULL,0,NULL,0,&r,detail)){
+  snprintf(err,256,"%s",detail);return NULL;
+ }
+ json_t *out=NULL;
+ if(r.status==200)out=kei_prepare_factory_catalogue_bytes(meta,r.data,r.len,variant,newer,reader,cancel,err);
+ else snprintf(err,256,"APK HTTP %ld",r.status);
+ net_free(&r);return out;
 }
 json_t *kei_prepare_bytes(json_t *meta,const void *bytes,size_t len,atomic_bool *cancel,char err[256]){
  return kei_prepare_bytes_session(meta,bytes,len,false,NULL,cancel,err);

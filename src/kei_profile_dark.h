@@ -2,6 +2,7 @@
 #define MANGA_KEI_PROFILE_DARK_H
 #include "kei_reader_host.h"
 #include <stdbool.h>
+#include "dex_serialization.h"
 /* Exact, authenticated v1.6.1 ABI compatibility profile. Only the generated
  * Keiyoushi framework's HTTP client/await service and its concurrency map
  * are adapted. All provider-specific DEX (including URLs, selectors,
@@ -14,7 +15,7 @@
 /* Common adapter implementations. Obfuscated identifiers are selected only
  * after checking both original APK and DEX hashes against reviewed profiles. */
 static const DexHostBinding reader_common_bindings[]={
- JAVA_BINDINGS,JAVA_MORE_BINDINGS,HTTP_BINDINGS,CORO_BINDINGS,KEI_MODEL_BINDINGS,KEI_READER_MODEL_BINDINGS
+ JAVA_BINDINGS,JAVA_MORE_BINDINGS,HTTP_BINDINGS,CORO_BINDINGS,KEI_MODEL_BINDINGS,KEI_READER_MODEL_BINDINGS,SERIALIZATION_BINDINGS
 };
 #define FRAMEWORK_AWAIT_SIG "(" HTTP_CLIENT HTTP_REQUEST "ZLkotlin/coroutines/jvm/internal/ContinuationImpl;)Ljava/lang/Object;"
 #define FRAMEWORK_AWAIT_UNCHECKED_SIG "(" HTTP_CLIENT HTTP_REQUEST "Lkotlin/coroutines/jvm/internal/ContinuationImpl;)Ljava/lang/Object;"

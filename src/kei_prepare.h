@@ -10,4 +10,7 @@ json_t *kei_prepare(json_t *meta,const char *dir,atomic_bool *cancel,char err[25
 /* Optional live session; generated reader code is kept in memory only. */
 json_t *kei_prepare_session(json_t *meta,const char *dir,bool newer,KeiReader **reader,atomic_bool *cancel,char err[256]);
 json_t *kei_prepare_bytes_session(json_t *meta,const void *apk,size_t len,bool newer,KeiReader **reader,atomic_bool *cancel,char err[256]);
+json_t *kei_prepare_factory_catalogue_bytes(json_t *meta,const void *bytes,size_t len,size_t variant,
+    bool newer,KeiReader **reader,atomic_bool *cancel,char err[256]);
+json_t *kei_prepare_factory_catalogue(json_t *meta,size_t variant,bool newer,KeiReader **reader,atomic_bool *cancel,char err[256]);
 #endif

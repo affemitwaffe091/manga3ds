@@ -19,7 +19,7 @@
 
 u32 __stacksize__=256*1024;
 typedef enum {SOURCES,REGISTRY,CATALOG,CHAPTERS,PAGES,READING,KEI_RESULT,KEI_CATALOG} Screen;
-typedef enum {FETCH_REGISTRY,INSTALL,OPEN_SOURCE,LOAD_CATALOG,LOAD_CHAPTERS,LOAD_PAGES,LOAD_IMAGE,FETCH_KEI,PREPARE_KEI,LOAD_KEI_CHAPTERS,LOAD_KEI_PAGES,LOAD_KEI_IMAGE} Action;
+typedef enum {FETCH_REGISTRY,INSTALL,OPEN_SOURCE,LOAD_CATALOG,LOAD_CHAPTERS,LOAD_PAGES,LOAD_IMAGE,FETCH_KEI,PREPARE_KEI,LOAD_KEI_CHAPTERS,LOAD_KEI_PAGES,LOAD_KEI_IMAGE,LOAD_KEI_FACTORY_CATALOG} Action;
 typedef struct {
  atomic_bool ready,done,stop,cancel;
  Action action;
@@ -43,7 +43,7 @@ static char sourceKey[256],titleKey[4097],chapterKey[65];
 static MangaView view={100,0,0,0};
 static bool busy,dirty=true,wide,wideAllowed,keiRegistry,keiReading,gpuActive,rtl;
 static json_t *keiResult;
-static unsigned filtered[3000],filteredCount,registrySelection;
+static unsigned filtered[3000],filteredCount,registrySelection,factorySelection;
 /* Deliberate persistent opt-in. Never enabled by a downloaded index. */
 static bool includeAdult,contentPrompt;
 static const char *str(json_t *j,const char *k){const char *s=json_string_value(json_object_get(j,k));return s?s:"";}
@@ -68,6 +68,10 @@ static void worker_main(void *arg){
   }else if(job->action==PREPARE_KEI){
    runtime_close(r);r=NULL;kei_reader_close(k);k=NULL;
    job->result=kei_prepare_session(job->meta,KEI_CACHE,job->newer,&k,&job->cancel,job->error);job->rc=job->result?0:-1;
+  }else if(job->action==LOAD_KEI_FACTORY_CATALOG){
+   runtime_close(r);r=NULL;kei_reader_close(k);k=NULL;
+   job->result=kei_prepare_factory_catalogue(job->meta,job->index,job->newer,&k,&job->cancel,job->error);
+   job->rc=job->result?0:-1;
   }else if(job->action==FETCH_REGISTRY){
    job->result=registry_fetch(&job->cancel,job->error);job->rc=job->result?0:-1;
   }else if(job->action==INSTALL){
@@ -179,7 +183,12 @@ static void draw_menu(void){
     safe_text(name,sizeof name,str(v,"name"));safe_text(lang,sizeof lang,str(v,"lang"));
     printf("%c %-24s %s\n",i==selected?'>':' ',name,lang);
    }
-   puts("\nOriginal APK metadata verified.\nCatalogue/reader not ready.\nUp/Down: scroll | B: back");
+   puts("\nOriginal APK metadata verified.");
+   if(w.newer&&json_is_true(json_object_get(keiResult,"factoryCatalogueAvailable")))
+    puts("A: open selected source");
+   else puts("Catalogue/reader not ready.");
+   puts("Up/Down: scroll | B: back");
+   char safe[100];safe_text(safe,sizeof safe,message);if(*safe)printf("%s\n",safe);
    return;
   }
   json_t *v=json_object_get(keiResult,"values");char name[35],base[80];safe_text(name,sizeof name,str(v,"name"));safe_text(base,sizeof base,str(v,"baseUrl"));
@@ -292,6 +301,14 @@ static void complete(void){
  }
  switch(w.action){
  case FETCH_KEI:case FETCH_REGISTRY:keiRegistry=w.action==FETCH_KEI;replace(&registry,w.result);w.result=NULL;screen=REGISTRY;apply_filter();note(keiRegistry?"Experimental APK conversion":"Select source, then A to install");break;
+ case LOAD_KEI_FACTORY_CATALOG:
+  if(json_object_set(keiResult,"catalogue",w.result)){json_decref(w.result);w.result=NULL;note("Catalogue allocation failed");break;}
+  if(json_object_set(keiResult,"readerSupported",json_object_get(w.result,"readerSupported"))){
+   json_decref(w.result);w.result=NULL;note("Reader state allocation failed");break;
+  }
+  json_decref(w.result);w.result=NULL;factorySelection=w.index;
+  snprintf(sourceKey,sizeof sourceKey,"apk:%s:%u",str(json_object_get(keiResult,"meta"),"pkg"),factorySelection);
+  screen=KEI_CATALOG;selected=0;note("");break;
  case PREPARE_KEI:keiReading=false;replace(&keiResult,w.result);w.result=NULL;screen=KEI_RESULT;selected=0;note("");break;
  case INSTALL:reload();screen=SOURCES;selected=0;note("Installed. Select source to open.");break;
  case OPEN_SOURCE:keiReading=false;/* fall through */
@@ -309,7 +326,7 @@ static void complete(void){
  dirty=true;
 }
 static void back(void){
- if(screen==KEI_CATALOG){keiReading=false;screen=KEI_RESULT;selected=0;}
+ if(screen==KEI_CATALOG){keiReading=false;screen=KEI_RESULT;selected=json_is_array(json_object_get(keiResult,"sources"))?factorySelection:0;}
  else if(screen==KEI_RESULT){screen=REGISTRY;selected=registrySelection;replace(&keiResult,NULL);}
  else if(screen==REGISTRY||screen==CATALOG){screen=SOURCES;selected=0;}
  else if(screen==CHAPTERS){screen=keiReading?KEI_CATALOG:CATALOG;selected=titleIndex;}
@@ -335,6 +352,8 @@ static void input(u32 down,u32 held){
   if(n){
    if((down&KEY_UP)&&selected){selected--;dirty=true;}
    if((down&KEY_DOWN)&&selected+1<n){selected++;dirty=true;}
+   if((down&KEY_A)&&w.newer&&json_is_true(json_object_get(keiResult,"factoryCatalogueAvailable")))
+    submit(LOAD_KEI_FACTORY_CATALOG,selected,json_object_get(keiResult,"meta"));
    return;
   }
   if((down&KEY_A)&&json_is_true(json_object_get(keiResult,"catalogueSupported"))){screen=KEI_CATALOG;selected=0;dirty=true;}
