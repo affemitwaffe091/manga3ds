@@ -1,5 +1,6 @@
 #include "../src/dex_aot.h"
 #include "../src/kei_apk.h"
+#include "../src/kei_bindings.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +23,25 @@ int main(int argc,char **argv){
  rc|=emit(apk.dex,apk.dex_size,apk.entry_class,"getId","()J","null","279282683217001983n");
  char *js=NULL;if(!dex_aot_compile(apk.dex,apk.dex_size/2,apk.entry_class,"getName","()Ljava/lang/String;",&js,err)){free(js);rc=1;}
  if(!dex_aot_compile(apk.dex,apk.dex_size,apk.entry_class,"<init>","()V",&js,err)){free(js);rc=1;}
+ /* Original static chapter-model conversion, including its range constructor.
+  * Numeric field IDs below belong to this SHA-pinned APK fixture only. */
+ if(dex_aot_compile_bound(apk.dex,apk.dex_size,"Ln1;","o","(Leu/kanade/tachiyomi/source/model/SChapter;)Li1;",
+       kei_chapter_properties,KEI_CHAPTER_PROPERTY_COUNT,&js,err)){fprintf(stderr,"chapter model: %s\n",err);rc=1;}
+ else{
+  printf("{const convert=%s;const memo={x:1};const model=convert({url:'/comic',name:'Chapter',chapterNumber:1.5,scanlator:null,dateUpload:4294967297n,memo});"
+         "const f=model.fields;if(f[82]!=='/comic'||f[83]!=='Chapter'||f[84]!==1069547520||f[85]!==0||f[86][0]!==1||f[86][1]!==1||f[87]!==memo)throw Error('APK chapter conversion');"
+         "let rejected=false;try{convert({url:'/missing'})}catch{rejected=true}if(!rejected)throw Error('incomplete chapter');}\n",js);free(js);
+ }
+ /* The source constructor still requires external Android services. Supply
+  * a receiver with its pinned DEX lineage and no usable instance fields:
+  * this checks the method in isolation, including the APK's base URL override. */
+ if(dex_aot_compile_bound(apk.dex,apk.dex_size,apk.entry_class,"getChapterUrl",
+       "(Leu/kanade/tachiyomi/source/model/SChapter;)Ljava/lang/String;",
+       kei_chapter_properties,KEI_CHAPTER_PROPERTY_COUNT,&js,err)){fprintf(stderr,"chapter URL: %s\n",err);rc=1;}
+ else{
+  printf("{const url=%s;const chapter={url:'/en/chapter01',name:'One',chapterNumber:1,scanlator:null,dateUpload:0n,memo:{}};"
+         "if(url({types:[119,45],fields:{}},chapter)!=='https://www.peppercarrot.com/en/chapter01')throw Error('original getChapterUrl');}\n",js);free(js);
+ }
  apk_extension_close(&apk);
  b=readall(argv[2],&n);if(!b)return 2;
  rc|=emit(b,n,"LCalc;","arithmetic","(II)I","7,3","20");
@@ -40,6 +60,10 @@ int main(int argc,char **argv){
  rc|=emit(b,n,"LCalc;","sparse","(I)I","-100000","3");
  rc|=emit(b,n,"LCalc;","sparse","(I)I","2000000","9");
  rc|=emit(b,n,"LCalc;","sparse","(I)I","0","5");
+ rc|=emit(b,n,"LCalc;","model","(I)I","4","18");
+ rc|=emit(b,n,"LCalc;","model","(I)I","-4","-4");
+ rc|=emit(b,n,"LCalc;","recursive","(I)I","6","720");
+ if(!dex_aot_compile(b,n,"LCalc;","unsupportedInit","()I",&js,err)){free(js);rc=1;}
  /* Ignoring failure would let charAt return NaN or coerce a null receiver. */
  if(dex_aot_compile(b,n,"LCalc;","textScore","(Ljava/lang/String;I)I",&js,err))rc=1;
  else{

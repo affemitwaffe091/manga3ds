@@ -64,7 +64,7 @@ READER_SRC := src/app.c src/kei_index.c src/kei_apk.c src/dex_aot.c src/kei_prep
 READER_LIBS := -ljansson
 .PHONY: reader
 reader: build/manga3ds.cia
-build/manga3ds-reader.elf: $(READER_SRC) build/embedded.h $(wildcard src/*.h) | check-engine
+build/manga3ds-reader.elf: src/dex_link.inc $(READER_SRC) build/embedded.h $(wildcard src/*.h) | check-engine
 	$(ARM) $(ARMFLAGS) -o $@ $(READER_SRC) -L$(DEVKITPRO)/portlibs/3ds/lib $(READER_LIBS) $(HW_LIBS)
 build/manga3ds.smdh: 3ds/icon.png
 	mkdir -p build

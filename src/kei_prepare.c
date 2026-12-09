@@ -1,6 +1,6 @@
 #include "kei_prepare.h"
 #include "kei_apk.h"
-#include "dex_aot.h"
+#include "kei_bindings.h"
 #include "runtime.h"
 #include <mbedtls/sha256.h>
 #include <stdio.h>
@@ -8,7 +8,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#define ABI_VERSION 1
+#define ABI_VERSION 2
 static const char *str(json_t *e,const char *k){return json_string_value(json_object_get(e,k));}
 static int cancelled(atomic_bool *c){return c&&atomic_load(c);}
 json_t *kei_prepare_bytes(json_t *meta,const void *bytes,size_t len,atomic_bool *cancel,char err[256]){
@@ -24,13 +24,16 @@ json_t *kei_prepare_bytes(json_t *meta,const void *bytes,size_t len,atomic_bool 
  size_t cap=200;
  for(unsigned i=0;i<4;i++){
   if(cancelled(cancel)){snprintf(err,256,"Cancelled");goto done;}
-  char detail[256];if(dex_aot_compile(apk.dex,apk.dex_size,apk.entry_class,keys[i],sigs[i],&fn[i],detail)){
+  char detail[256];if(dex_aot_compile_bound(apk.dex,apk.dex_size,apk.entry_class,keys[i],sigs[i],kei_chapter_properties,KEI_CHAPTER_PROPERTY_COUNT,&fn[i],detail)){
    snprintf(err,256,"%.32s: %.210s",keys[i],detail);goto done;}
   cap+=strlen(fn[i]);
  }
  if(cap>1024*1024||!(js=malloc(cap))){snprintf(err,256,"AOT bundle memory limit");goto done;}
  int n=snprintf(js,cap,"JSON.stringify({name:(%s)(null),lang:(%s)(null),baseUrl:(%s)(null),latest:(%s)(null)})",fn[0],fn[1],fn[2],fn[3]);
  if(n<0||(size_t)n>=cap){snprintf(err,256,"AOT bundle limit");goto done;}
+ /* Extraction and per-method buffers are dead before QuickJS allocates its heap. */
+ free(apk.dex);apk.dex=NULL;apk.dex_size=0;
+ for(unsigned i=0;i<4;i++){free(fn[i]);fn[i]=NULL;}
  if(runtime_eval_pure(js,n,cancel,&result,err))goto done;
  json_error_t je;values=json_loads(result,JSON_REJECT_DUPLICATES,&je);
  const char *name=str(values,"name"),*lang=str(values,"lang"),*base=str(values,"baseUrl");

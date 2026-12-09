@@ -14,4 +14,27 @@ public class Calc {
  public static int sparse(int a){
   switch(a){case -100000:return 3;case 42:return -6;case 2000000:return 9;default:return 5;}
  }
+
+ static class Base {
+  int value;
+  Base(int v){value=v;}
+  int score(){return value;}
+ }
+ static final class Child extends Base {
+  int value;
+  long stamp;
+  Child(int v){super(v);value=v+1;stamp=4294967296L+v;}
+  int score(){return super.score()+value+(int)stamp;}
+ }
+ static int call(Base item){return item.score();}
+ public static int model(int v){
+  Base item=v<0?new Base(v):new Child(v);
+  return call(item)+(item instanceof Child?((Child)item).value:0);
+ }
+ static class WithInit {
+  static int count=42;
+  WithInit(){}
+ }
+ public static int unsupportedInit(){return new WithInit().hashCode();}
+ public static int recursive(int n){return n==0?1:n*recursive(n-1);}
 }

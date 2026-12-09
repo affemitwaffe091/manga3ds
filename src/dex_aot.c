@@ -8,7 +8,7 @@
 #define JS_CAP (256u*1024u)
 #define CODE_CAP 4096u
 #define REG_CAP 256u
-typedef struct {const uint8_t *b;size_t n;uint32_t ns,so,nt,to,np,po,nm,mo,nc,co;} Dex;
+typedef struct {const uint8_t *b;size_t n;uint32_t ns,so,nt,to,np,po,nm,mo,nc,co,nf,fo;uint16_t *classes;} Dex;
 typedef struct {char *p;size_t n,cap;int bad;} Out;
 static uint16_t u16(const uint8_t *p){return (uint16_t)p[0]|(uint16_t)p[1]<<8;}
 static uint32_t u32(const uint8_t *p){return (uint32_t)u16(p)|(uint32_t)u16(p+2)<<16;}
@@ -27,8 +27,9 @@ static int open_dex(Dex *d,const void *b,size_t n){
  if(memcmp(p,"dex\n",4)||p[4]!='0'||p[5]!='3'||p[6]<'5'||p[6]>'9'||p[7]||u32(p+32)!=n||u32(p+36)!=112||u32(p+40)!=0x12345678)return 0;
  d->ns=u32(p+56);d->so=u32(p+60);d->nt=u32(p+64);d->to=u32(p+68);
  d->np=u32(p+72);d->po=u32(p+76);d->nm=u32(p+88);d->mo=u32(p+92);
+ d->nf=u32(p+80);d->fo=u32(p+84);
  d->nc=u32(p+96);d->co=u32(p+100);
- return table(d,d->so,d->ns,4)&&table(d,d->to,d->nt,4)&&table(d,d->po,d->np,12)&&table(d,d->mo,d->nm,8)&&table(d,d->co,d->nc,32);
+ return table(d,d->fo,d->nf,8)&&table(d,d->so,d->ns,4)&&table(d,d->to,d->nt,4)&&table(d,d->po,d->np,12)&&table(d,d->mo,d->nm,8)&&table(d,d->co,d->nc,32);
 }
 static const uint8_t *string(const Dex *d,uint32_t ix,size_t *len,uint32_t *units){
  if(ix>=d->ns)return NULL;size_t p=u32(d->b+d->so+4*ix);
@@ -65,9 +66,11 @@ static int literal(const Dex *d,uint32_t ix,Out *o){
 }
 static int type_sig(const Dex *d,uint32_t t,const char **s,int result){
  if(!**s)return 0;
- if(strchr("JIZBCS",**s)||(result&&**s=='V')){char b[2]={**s,0};if(!type_eq(d,t,b))return 0;(*s)++;return 1;}
- const char *str="Ljava/lang/String;";size_t n=strlen(str);
- if(!strncmp(*s,str,n)&&type_eq(d,t,str)){*s+=n;return 1;}return 0;
+ if(strchr("JFIZBCS",**s)||(result&&**s=='V')){char b[2]={**s,0};if(!type_eq(d,t,b))return 0;(*s)++;return 1;}
+ size_t n;uint32_t units;
+ const uint8_t *desc=string(d,type_string(d,t),&n,&units);
+ if(!desc||n<3||desc[0]!='L'||desc[n-1]!=';'||memchr(desc,';',n-1)||strncmp(*s,(const char*)desc,n))return 0;
+ *s+=n;return 1;
 }
 static int proto(const Dex *d,uint32_t p,const char *sig,unsigned *argc){
  if(p>=d->np||!*sig||*sig++!='(')return 0;
@@ -77,7 +80,7 @@ static int proto(const Dex *d,uint32_t p,const char *sig,unsigned *argc){
  if(*sig++!=')'||!type_sig(d,u32(a+4),&sig,1)||*sig)return 0;
  *argc=n;return 1;
 }
-static int locate(const Dex *d,const char *cls,const char *name,const char *sig,uint32_t *code,uint32_t *flags,unsigned *argc){
+static int locate(const Dex *d,const char *cls,const char *name,const char *sig,uint32_t *code,uint32_t *flags,unsigned *argc,uint32_t *entry){
  uint32_t classid=UINT32_MAX;size_t p=0;
  for(uint32_t i=0;i<d->nc;i++){
   const uint8_t *c=d->b+d->co+32*i;uint32_t t=u32(c);
@@ -92,7 +95,7 @@ static int locate(const Dex *d,const char *cls,const char *name,const char *sig,
    uint32_t delta,f,c;if(!leb(d,&p,&delta)||!leb(d,&p,&f)||!leb(d,&p,&c)||delta>UINT32_MAX-mid)return 0;mid+=delta;
    if(mid>=d->nm)return 0;const uint8_t *m=d->b+d->mo+8*mid;unsigned a;
    if(u16(m)==classid&&eq(d,u32(m+4),name)&&proto(d,u16(m+2),sig,&a)){
-    if(found++||!c)return 0;*code=c;*flags=f;*argc=a;
+    if(found++||!c)return 0;*code=c;*flags=f;*argc=a;*entry=mid;
    }
   }
  }return found==1;
@@ -100,7 +103,8 @@ static int locate(const Dex *d,const char *cls,const char *name,const char *sig,
 static unsigned width(unsigned op){
  if((op>=0xbb&&op<=0xc5)||op==0x7d||op==0x7e||op==0x04||op==0x10||op==0x81||op==0x84||(op>=0x8d&&op<=0x8f))return 1;
  if((op>=0x9b&&op<=0xa5)||op==0x05||op==0x16||op==0x19||op==0x31)return 2;
- if(op==0x6e||op==0x74||op==0x2b||op==0x2c||op==0x06||op==0x17)return 3;
+ if(op==0x22||op==0x1f||op==0x20||(op>=0x52&&op<=0x5f))return 2;
+ if((op>=0x6e&&op<=0x72)||(op>=0x74&&op<=0x78)||op==0x2b||op==0x2c||op==0x06||op==0x17)return 3;
  if(op==0x18)return 5;
  if(op==0x00||op==0x01||op==0x07||op==0x0e||op==0x0f||op==0x11||op==0x12||op==0x28||op==0x7b||op==0x7c|| (op>=0xb0&&op<=0xba))return 1;
  if(op==0x02||op==0x08||op==0x13||op==0x15||op==0x1a||op==0x29||(op>=0x32&&op<=0x3d)||(op>=0x90&&op<=0x9a)||(op>=0xd0&&op<=0xd7)||(op>=0xd8&&op<=0xe2))return 2;
@@ -111,7 +115,10 @@ static unsigned width(unsigned op){
  * that instruction also prevents branches into the middle of the pair. */
 static unsigned instruction_width(const uint8_t *code,unsigned pc,unsigned count){
  unsigned op=code[2*pc],w=width(op);
- if((op==0x6e||op==0x74)&&count-pc>w&&code[2*(pc+w)]==0x0a)return w+1;
+ if(((op>=0x6e&&op<=0x72)||(op>=0x74&&op<=0x78))&&count-pc>w){
+  unsigned result=code[2*(pc+w)];
+  if(result>=0x0a&&result<=0x0c)return w+1;
+ }
  return w;
 }
 static int emit_string_call(const Dex *d,Out *out,const uint8_t *code,unsigned regs,unsigned outs,unsigned w){
@@ -133,7 +140,7 @@ static int emit_string_call(const Dex *d,Out *out,const uint8_t *code,unsigned r
  if(char_at)add(out,"const i=r[%u]|0;if(i<0||i>=s.length)throw Error('DEX String index');",arg);
  if(w==4){
   unsigned dst=code[7];
-  if(dst>=regs)return 0;
+  if(dst>=regs||code[6]!=0x0a)return 0;
   add(out,"r[%u]=%s;",dst,char_at?"s.charCodeAt(i)":empty?"Number(!s.length)":"s.length");
  }
  return add(out,"}");
@@ -191,8 +198,10 @@ static int emit_arguments(Out *o,const char *sig,unsigned argc,unsigned flags,un
   if(*p=='J'){
    if(slot+1>=regs||!add(o,"{const v=args[%u];if(typeof v!=='bigint')throw Error('DEX long');r[%u]=Number(BigInt.asIntN(32,v));r[%u]=Number(BigInt.asIntN(32,v>>32n));}",index,slot,slot+1))return 0;
    slot+=2;
+  }else if(*p=='F'){
+   if(!add(o,"r[%u]=bits(args[%u]);",slot++,index))return 0;
   }else{
-   if(!add(o,"r[%u]=args[%u];",slot++,index))return 0;
+   if(!add(o,*p=='L'?"r[%u]=args[%u]??0;":"r[%u]=args[%u];",slot++,index))return 0;
    if(*p=='L')p=strchr(p,';'); /* proto() already matched the full descriptor. */
   }
  }
@@ -207,11 +216,11 @@ static int wide_binary(Out *o,unsigned op,unsigned dst,unsigned left,unsigned ri
  if(op==10)add(o,"a=BigInt.asUintN(64,a);");
  return add(o,"let v=a%sb;r[%u]=Number(BigInt.asIntN(32,v));r[%u]=Number(BigInt.asIntN(32,v>>32n));}",operators[op],dst,dst+1);
 }
-int dex_aot_compile(const void *image,size_t size,const char *cls,const char *name,const char *sig,char **js,char err[256]){
- *js=NULL;Dex d;Out o={0};uint8_t *starts=NULL;uint32_t off=0,flags=0;unsigned argc=0;
- const char *why="Invalid or unsupported DEX header";
- if(!open_dex(&d,image,size))goto fail;
- why="Method missing or unsupported signature";if(!cls||!name||!sig||!locate(&d,cls,name,sig,&off,&flags,&argc))goto fail;
+#include "dex_link.inc"
+
+static int emit_method(const Dex d,Bundle *bundle,Out *out,unsigned method,unsigned off,unsigned flags,
+                       unsigned argc,const char *sig,char err[256]){
+ Out o=*out;uint8_t *starts=NULL;const char *why;
  why="Invalid code item or unsupported exception handlers";
  if(off%4||!range(&d,off,16))goto fail;const uint8_t *c=d.b+off;
  unsigned regs=u16(c),ins=u16(c+2);uint32_t count=u32(c+12);
@@ -234,7 +243,7 @@ int dex_aot_compile(const void *image,size_t size,const char *cls,const char *na
  if(starts[0]!=INSTRUCTION){why="Invalid method entry";goto fail;}
  why="Invalid argument register layout or output limit";
  if(!emit_arguments(&o,sig,argc,flags,regs,ins)||
-    !add(&o,"let pc=0;for(let fuel=100000;fuel>0;fuel--){switch(pc){"))goto fail;
+    !add(&o,"let pc=0;while(--fuel>=0){switch(pc){"))goto fail;
  for(unsigned pc=0;pc<count;){
   unsigned x=u16(code+2*pc),op=x&255,w=instruction_width(code,pc,count),a=x>>8,b=0,k=0;int32_t lit=0;char rhs[32];
   if(starts[pc]==PADDING){pc++;continue;}
@@ -267,9 +276,25 @@ int dex_aot_compile(const void *image,size_t size,const char *cls,const char *na
     }
     add(&o,"r[%u]=%d;r[%u]=%d;",a,lo,a+1,hi);break;
    }
-   case 0x6e:case 0x74:
-    why="Unsupported virtual method or invalid invoke registers";
-    if(!emit_string_call(&d,&o,code+2*pc,regs,u16(c+4),w))goto fail;break;
+   case 0x22:
+    REG(a);why="Unsupported allocation or class initializer";
+    if(!emit_new(&d,&o,a,y))goto fail;break;
+   case 0x1f:case 0x20:
+    b=op==0x20?a>>4:a;if(op==0x20)a&=15;REG(a);REG(b);
+    if(!class_def(&d,y)&&!type_eq(&d,y,"Ljava/lang/Object;"))goto fail;
+    if(op==0x20)add(&o,"r[%u]=Number(isa(r[%u],%u));",a,b,y);
+    else add(&o,"if(r[%u]!==0&&!isa(r[%u],%u))throw Error('DEX cast');",a,b,y);
+    break;
+   case 0x52:case 0x53:case 0x54:case 0x55:case 0x56:case 0x57:case 0x58:
+   case 0x59:case 0x5a:case 0x5b:case 0x5c:case 0x5d:case 0x5e:case 0x5f:
+    b=a>>4;a&=15;REG(a);REG(b);why="Unresolved instance field or invalid field access";
+    if(!emit_field(&d,&o,op,a,b,y,regs))goto fail;break;
+   case 0x6e:case 0x6f:case 0x70:case 0x71:case 0x72:case 0x78:case 0x74:case 0x75:case 0x76:case 0x77:
+    why="Unresolved invoke or incompatible method signature";
+    if((op==0x6e||op==0x74)&&y<d.nm&&type_eq(&d,u16(d.b+d.mo+8*y),"Ljava/lang/String;")){
+     if(!emit_string_call(&d,&o,code+2*pc,regs,u16(c+4),w))goto fail;
+    }else if(!emit_call(&d,bundle,&o,method,code+2*pc,regs,u16(c+4),w))goto fail;
+    break;
    case 0x7d:case 0x7e:
     b=a>>4;a&=15;REG(a+1);REG(b+1);
     add(&o,"{let v=%s((BigInt(r[%u]|0)<<32n)|BigInt(r[%u]>>>0));r[%u]=Number(BigInt.asIntN(32,v));r[%u]=Number(BigInt.asIntN(32,v>>32n));}",op==0x7d?"-":"~",b+1,b,a,a+1);break;
@@ -287,7 +312,7 @@ int dex_aot_compile(const void *image,size_t size,const char *cls,const char *na
     else{unsigned shift=op==0x8d?24:16;add(&o,"r[%u]=(r[%u]<<%u)>>%u;",a,b,shift,shift);}
     break;
    case 0x0e:if(sig[strlen(sig)-1]!='V')goto fail;add(&o,"return undefined;");terminal=1;break;
-   case 0x0f:if(!strchr("IZBCS",sig[strlen(sig)-1]))goto fail;REG(a);add(&o,"return r[%u]|0;",a);terminal=1;break;
+   case 0x0f:if(sig[strlen(sig)-1]=='F'){REG(a);add(&o,"return float(r[%u]);",a);terminal=1;break;}if(!strchr("IZBCS",sig[strlen(sig)-1]))goto fail;REG(a);add(&o,"return r[%u]|0;",a);terminal=1;break;
    case 0x11:if(sig[strlen(sig)-1]!=';')goto fail;REG(a);add(&o,"return r[%u]===0?null:r[%u];",a,a);terminal=1;break;
    case 0x12:lit=(int32_t)(a>>4);if(lit>=8)lit-=16;a&=15;REG(a);add(&o,"r[%u]=%d;",a,lit);break;
    case 0x13:lit=(int16_t)y;REG(a);add(&o,"r[%u]=%d;",a,lit);break;
@@ -319,7 +344,50 @@ int dex_aot_compile(const void *image,size_t size,const char *cls,const char *na
   if(o.bad){why="Generated JavaScript size limit";goto fail;}pc+=w;
  }
  if(!add(&o,"default:throw Error('DEX PC');}}throw Error('DEX instruction limit');})"))goto fail;
- free(starts);*js=o.p;err[0]=0;return 0;
+ free(starts);*out=o;return 1;
 fail:snprintf(err,256,"%s",why);
-failmsg:free(starts);free(o.p);return -1;
+failmsg:free(starts);*out=o;return 0;
+}
+
+int dex_aot_compile_bound(const void *image,size_t size,const char *cls,const char *name,const char *sig,
+                          const DexProperty *properties,size_t property_count,char **js,char err[256]){
+ Dex d={0};Bundle bundle={.properties=properties,.property_count=property_count};Out out={0};*js=NULL;
+ uint32_t entry=0,off=0,flags=0;unsigned argc=0;
+ const char *why="Invalid DEX or unsupported entry method";
+ if(!open_dex(&d,image,size)||d.nt>65536||d.nc>65535||!cls||!name||!sig||
+    !locate(&d,cls,name,sig,&off,&flags,&argc,&entry))goto fail;
+ d.classes=calloc(d.nt,sizeof(*d.classes));
+ if(!d.classes)goto fail;
+ for(unsigned i=0;i<d.nc;i++){
+  unsigned type=u32(d.b+d.co+32*i);
+  if(type>=d.nt||d.classes[type])goto fail;
+  d.classes[type]=i+1;
+ }
+ add(&out,"(function(...input){let fuel=100000;const m=Object.create(null);"
+     "let scratch;function bits(v){if(!scratch)scratch=new DataView(new ArrayBuffer(4));scratch.setFloat32(0,v);return scratch.getInt32(0);}"
+     "function float(v){if(!scratch)scratch=new DataView(new ArrayBuffer(4));scratch.setInt32(0,v);return scratch.getFloat32(0);}"
+     "const isa=(v,t)=>!!(v&&Array.isArray(v.types)&&v.types.includes(t));"
+     "function fields(v,t){if(!isa(v,t))throw Error('DEX receiver');return v.fields;}");
+ enqueue(&bundle,entry);
+ for(unsigned i=0;i<bundle.count;i++){
+  unsigned id=bundle.ids[i];char descriptor[DESCRIPTOR_LIMIT];
+  if(i){
+   const uint8_t *m=d.b+d.mo+8*id;Member method;
+   if(!resolve(&d,u16(m),id,0,&method)||method.id!=id||!signature(&d,id,descriptor,&argc))goto fail;
+   sig=descriptor;off=method.code;flags=method.flags;
+  }
+  if(flags&(0x100|0x400|0x20|0x20000)){why="Unsupported native, abstract or synchronized method";goto fail;}
+  if(!add(&out,"m[%u]=",id)||!emit_method(d,&bundle,&out,id,off,flags,argc,sig,err)){
+   if(out.bad)goto fail;
+   free(out.p);free(d.classes);return -1;
+  }
+  add(&out,";");
+ }
+ if(!add(&out,"return m[%u](...input);})",entry))goto fail;
+ free(d.classes);*js=out.p;err[0]=0;return 0;
+fail:snprintf(err,256,"%s",out.bad?"AOT bundle size limit":why);free(out.p);free(d.classes);return -1;
+}
+
+int dex_aot_compile(const void *image,size_t size,const char *cls,const char *name,const char *sig,char **js,char err[256]){
+ return dex_aot_compile_bound(image,size,cls,name,sig,NULL,0,js,err);
 }

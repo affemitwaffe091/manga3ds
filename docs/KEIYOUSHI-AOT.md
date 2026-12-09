@@ -132,3 +132,26 @@ compare against Node. These changes have only been exercised on the host.
    verify APK signatures, and bind the cache record to the authenticated APK,
    compiler ABI and adapter ABI. On hardware, measure peak memory during
    extraction, conversion and execution separately, and test interrupted updates.
+
+## APK object linking and chapter model verification
+
+The native emitter builds a per-entry worklist with up to 96 method IDs,
+one shared 100,000-step execution budget and 256 KiB of generated source.
+It resolves APK constructors, direct and static calls, superclass calls and
+virtual overrides. Instance fields use their declaring DEX field ID. Primitive,
+wide and reference fields default to zero. The converter rejects active class
+initializers and unsupported external constructors. APK interface dispatch,
+interface default methods, catch handlers and persistent static state are open.
+
+The core accepts trusted property bindings. Manga3DS supplies six descriptors
+for SChapter in `src/kei_bindings.h`. The pinned unmodified Pepper&Carrot
+APK now compiles and executes its own chapter model conversion and
+`getChapterUrl(SChapter)` in host QuickJS. This exercises an interface call,
+an eight-register range constructor, instance fields, the APK's override of
+getBaseUrl and Java StringBuilder. The URL test supplies a typed source
+receiver and a sample SChapter. It does not initialize the complete Android
+source, fetch a chapter list or enable APK reading in the UI.
+
+The host suite also checks overridden and superclass methods, shadowed fields,
+recursive dependencies, unsupported class initialization and incomplete chapter
+models. Hardware verification of this milestone is pending.

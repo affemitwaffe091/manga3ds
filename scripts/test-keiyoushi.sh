@@ -14,7 +14,7 @@ if [ ! -f "$dir/peppercarrot.apk" ]; then
 fi
 printf '%s  %s\n' 6c56a1d8d0ce201f5faa261de59ce35dacba5503be31a9bbdf8decc8a46ce21c "$dir/peppercarrot.apk" | sha256sum -c -
 javac --release 8 -encoding UTF-8 -d "$dir/fixture" tests/Calc.java
-java -cp "$D8_JAR" com.android.tools.r8.D8 --min-api 26 --output "$dir/fixture" "$dir/fixture/Calc.class"
+java -cp "$D8_JAR" com.android.tools.r8.D8 --min-api 26 --output "$dir/fixture" "$dir/fixture"/Calc*.class
 $CC -std=c11 -O2 tests/dex-aot-test.c src/dex_aot.c src/kei_apk.c -lz -o "$dir/dex-aot-test"
 "$dir/dex-aot-test" "$dir/peppercarrot.apk" "$dir/fixture/classes.dex" > "$dir/test.js"
 node "$dir/test.js"
