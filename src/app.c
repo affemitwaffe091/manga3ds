@@ -13,6 +13,8 @@
 #include "viewport.h"
 #include "reader_gpu.h"
 #include "reader_progress.h"
+#include "content_preference.h"
+#define CONTENT_PREF "sdmc:/3ds/manga3ds/content-opt-in"
 #define PROGRESS_DIR "sdmc:/3ds/manga3ds/progress"
 
 u32 __stacksize__=256*1024;
@@ -42,7 +44,7 @@ static MangaView view={100,0,0,0};
 static bool busy,dirty=true,wide,wideAllowed,keiRegistry,keiReading,gpuActive,rtl;
 static json_t *keiResult;
 static unsigned filtered[3000],filteredCount;
-/* Deliberate session-only opt-in. Never enabled by a downloaded index. */
+/* Deliberate persistent opt-in. Never enabled by a downloaded index. */
 static bool includeAdult,contentPrompt;
 static const char *str(json_t *j,const char *k){const char *s=json_string_value(json_object_get(j,k));return s?s:"";}
 static json_t *items(json_t *j){return json_object_get(j,"items");}
@@ -163,7 +165,7 @@ static void draw_menu(void){
  puts("---------------------------------------");
  const char *names[]={"Sources","Extension registry","Manga catalogue","Chapters","Pages","Reader","APK conversion probe","Converted APK catalogue"};
  if(screen==REGISTRY&&keiRegistry&&contentPrompt){
-  puts("Content settings\n\n18+ content is hidden by default.\nEnable mixed and NSFW extensions?\n\nA: enable for this session\nB: keep safe-only list");
+  puts("Content settings\n\n18+ content is hidden by default.\nEnable mixed and NSFW extensions?\n\nA: enable until disabled\nB: keep safe-only list");
   return;
  }
  printf("%s",names[screen]);if(screen==CATALOG)printf(" | %s %u",mode,sourcePage);puts("");
@@ -308,7 +310,11 @@ static void input(u32 down,u32 held){
  if(prefetching&&(down&KEY_B)){atomic_store(&w.cancel,true);back();return;}
  if(screen==REGISTRY&&keiRegistry&&contentPrompt){
   if(down&KEY_B){contentPrompt=false;note("Safe-only list retained");}
-  else if(down&KEY_A){includeAdult=true;contentPrompt=false;apply_filter();note("18+ sources enabled for this session");}
+  else if(down&KEY_A){
+   contentPrompt=false;
+   if(content_preference_save(CONTENT_PREF,true))note("Cannot save preference; safe-only");
+   else{includeAdult=true;apply_filter();note("18+ sources enabled until disabled");}
+  }
   return;
  }
  if(down&KEY_B){back();return;}
@@ -339,7 +345,10 @@ static void input(u32 down,u32 held){
  if((down&KEY_UP)&&selected){selected--;dirty=true;}
  if(screen!=CATALOG){if((down&KEY_R)&&n){selected=selected+10<n?selected+10:n-1;dirty=true;}if(down&KEY_L){selected=selected>10?selected-10:0;dirty=true;}}
  if(screen==REGISTRY&&keiRegistry&&(down&KEY_Y)){
-  if(includeAdult){includeAdult=false;apply_filter();note("Mixed and NSFW sources hidden");}
+  if(includeAdult){
+   if(content_preference_save(CONTENT_PREF,false))note("Cannot disable: SD write failed");
+   else{includeAdult=false;apply_filter();note("Mixed and NSFW sources hidden");}
+  }
   else{contentPrompt=true;dirty=true;}
   return;
  }
@@ -378,6 +387,7 @@ int main(void){
  if(R_SUCCEEDED(cfguInit())){CFGU_GetSystemModel(&model);cfguExit();}
  wideAllowed=model!=CFG_MODEL_2DS;
  mkdir("sdmc:/3ds",0777);mkdir("sdmc:/3ds/manga3ds",0777);mkdir(MANGA_STORE,0777);
+ includeAdult=content_preference_load(CONTENT_PREF);
  logline("Manga3DS AOT dev startup");
  bool rom=R_SUCCEEDED(romfsInit());void *sock=memalign(0x1000,0x100000);
  bool soc=sock&&R_SUCCEEDED(socInit(sock,0x100000));
