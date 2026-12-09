@@ -68,6 +68,12 @@ int main(int argc,char **argv){
  rc|=emit(b,n,"LCalc;","wrap","(I)I","2147483647","-2147483648");
  rc|=emit(b,n,"LCalc;","string","()Ljava/lang/String;","","'quote\\\"\\n\\u00e9'");
  rc|=emit(b,n,"LCalc;","textScore","(Ljava/lang/String;I)I","'a\\uD83D\\uDE00',2","56835");
+ rc|=emit(b,n,"LCalc;","floatMath","(FF)F","4.5,2","1.25");
+ rc|=emit(b,n,"LCalc;","floatAdd","(FF)F","16777216,1","16777216");
+ rc|=emit(b,n,"LCalc;","stringHash","(Ljava/lang/String;)I","'abc'","96354");
+ rc|=emit(b,n,"LCalc;","stringHash","(Ljava/lang/String;)I","'\\uD83D\\uDE00'","1772899");
+ rc|=emit(b,n,"LCalc;","stringEquals","(Ljava/lang/String;Ljava/lang/Object;)Z","'hello','hello'","1");
+ rc|=emit(b,n,"LCalc;","stringEquals","(Ljava/lang/String;Ljava/lang/Object;)Z","'hello',null","0");
  rc|=emit(b,n,"LCalc;","mixed","(JIJ)J","9223372036854775807n,68,1n","-576460752303423489n");
  rc|=emit(b,n,"LCalc;","compare","(JJ)I","4294967295n,1n","1");
  rc|=emit(b,n,"LCalc;","compare","(JJ)I","-4294967296n,1n","-1");

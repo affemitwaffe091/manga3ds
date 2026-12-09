@@ -381,3 +381,17 @@ serialization/coroutine patterns and other DEX instructions remain open.
 The target of twenty verified extensions has not been reached. The reviewed
 profiles remain pinned to the tested versions; updates require review.
 Existing Java/Kotlin, signature, catalogue and live reader regressions pass.
+
+## Additional live reader compatibility
+
+Saturday Morning Breakfast Comics v1.6.2 passed the authenticated APK
+production reader path on DroidDeck: 7,996 chapters, three pages in the
+latest chapter, all three decoded (including the local text page).
+The shared runtime now supports float arithmetic (normal and /2addr),
+UTF-16 String hashCode and equals, additional collection/string/date
+operations, and a reviewed variant of the framework HTTP await ABI.
+The Java, Kotlin, signature and original Dark Legacy reader tests pass.
+Real Life Comics and Digital Comic Museum compile the four reader
+methods in exploratory tests but are not enabled: the former returned
+empty chapter lists for all tested years, and the latter returned HTTP
+403. They are not counted as working extensions.

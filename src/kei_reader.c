@@ -32,7 +32,7 @@ KeiReader *kei_reader_compile(const apk_extension *apk,const char *archive_hash,
  size_t count=sizeof reader_common_bindings/sizeof *reader_common_bindings;
  bindings[count++]=(DexHostBinding){DEX_HOST_PROFILE|DEX_HOST_SEED,profile->framework,profile->map_field,"Ljava/util/concurrent/ConcurrentHashMap;","()=>hostTag('concurrentMap',{map:new Map()})"};
  bindings[count++]=(DexHostBinding){DEX_HOST_PROFILE|DEX_HOST_VIRTUAL,profile->framework,"getClient","()" HTTP_CLIENT,"v=>{if(v!==sourceReceiver)throw Error('Unexpected source');return hostTag('client',{})}"};
- bindings[count++]=(DexHostBinding){DEX_HOST_PROFILE|DEX_HOST_STATIC,profile->await_owner,profile->await_name,FRAMEWORK_AWAIT_SIG,FRAMEWORK_AWAIT};
+ bindings[count++]=(DexHostBinding){DEX_HOST_PROFILE|DEX_HOST_STATIC,profile->await_owner,profile->await_name,profile->unchecked_await?FRAMEWORK_AWAIT_UNCHECKED_SIG:FRAMEWORK_AWAIT_SIG,profile->unchecked_await?FRAMEWORK_AWAIT_UNCHECKED:FRAMEWORK_AWAIT};
  if(profile->extra_count>16){snprintf(err,256,"Profile binding limit");return NULL;}
  for(size_t i=0;i<profile->extra_count;i++)bindings[count++]=profile->extra[i];
  KeiReader *r=calloc(1,sizeof(*r));if(!r){snprintf(err,256,"Reader allocation");return NULL;}r->newer=newer;r->text_pages=profile->text_pages;

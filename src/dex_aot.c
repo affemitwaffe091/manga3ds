@@ -116,8 +116,8 @@ static int locate(const Dex *d,const char *cls,const char *name,const char *sig,
  }return found==1;
 }
 static unsigned width(unsigned op){
- if((op>=0xbb&&op<=0xc5)||op==0x7d||op==0x7e||op==0x04||op==0x10||op==0x81||op==0x84||(op>=0x8d&&op<=0x8f))return 1;
- if((op>=0x9b&&op<=0xa5)||op==0x05||op==0x16||op==0x19||op==0x31)return 2;
+ if((op>=0xbb&&op<=0xca)||op==0x7d||op==0x7e||op==0x04||op==0x10||op==0x81||op==0x84||(op>=0x8d&&op<=0x8f))return 1;
+ if((op>=0x9b&&op<=0xaa)||op==0x05||op==0x16||op==0x19||op==0x31)return 2;
  if(op==0x22||op==0x23||op==0x1f||op==0x20||(op>=0x44&&op<=0x51)||(op>=0x52&&op<=0x6d))return 2;
  if(op==0x21||op==0x0d||op==0x82)return 1;
  if(op==0x1c)return 2;
@@ -153,6 +153,12 @@ static int emit_string_call(const Dex *d,Out *out,const uint8_t *code,unsigned r
  int length=eq(d,name,"length")&&proto(d,proto_id,"()I",&params);
  int empty=eq(d,name,"isEmpty")&&proto(d,proto_id,"()Z",&params);
  int char_at=eq(d,name,"charAt")&&proto(d,proto_id,"(I)C",&params);
+ if(eq(d,name,"hashCode")&&proto(d,proto_id,"()I",&params)&&args==1){
+  if(w==4){if(code[6]!=0x0a||code[7]>=regs)return 0;return add(out,"{const s=r[%u];if(typeof s!=='string')throw Error('String receiver');let h=0;for(let i=0;i<s.length;i++)h=(Math.imul(h,31)+s.charCodeAt(i))|0;r[%u]=h;}",receiver,code[7]);}return 1;
+ }
+ if(eq(d,name,"equals")&&proto(d,proto_id,"(Ljava/lang/Object;)Z",&params)&&args==2){
+  if(w==4){if(code[6]!=0x0a||code[7]>=regs)return 0;return add(out,"{if(typeof r[%u]!=='string')throw Error('String receiver');r[%u]=Number(r[%u]===r[%u]);}",receiver,code[7],receiver,arg);}return 1;
+ }
  int concat=eq(d,name,"concat")&&proto(d,proto_id,"(Ljava/lang/String;)Ljava/lang/String;",&params);
  if(concat){
   if(args!=2)return 0;
@@ -412,6 +418,8 @@ static int emit_method(const Dex d,Bundle *bundle,Out *out,unsigned method,unsig
      if(!jump(&o,starts,count,(int64_t)pc+(int16_t)y))goto fail;add(&o,"}");
     }else if(op>=0x9b&&op<=0xa5){if(!wide_binary(&o,op-0x9b,a,y&255,y>>8,regs))goto fail;}
     else if(op>=0xbb&&op<=0xc5){b=a>>4;a&=15;if(!wide_binary(&o,op-0xbb,a,a,b,regs))goto fail;}
+    else if(op>=0xa6&&op<=0xaa){b=y&255;k=y>>8;REG(a);REG(b);REG(k);add(&o,"r[%u]=bits(float(r[%u])%sfloat(r[%u]));",a,b,(const char*[]){"+","-","*","/","%"}[op-0xa6],k);}
+    else if(op>=0xc6&&op<=0xca){b=a>>4;a&=15;REG(a);REG(b);add(&o,"r[%u]=bits(float(r[%u])%sfloat(r[%u]));",a,a,(const char*[]){"+","-","*","/","%"}[op-0xc6],b);}
     else if(op>=0x90&&op<=0x9a){b=y&255;k=y>>8;REG(a);REG(b);REG(k);if(!binary(&o,op-0x90,a,b,NULL,k,0))goto fail;}
     else if(op>=0xb0&&op<=0xba){b=a>>4;a&=15;REG(a);REG(b);if(!binary(&o,op-0xb0,a,a,NULL,b,0))goto fail;}
     else if(op>=0xd0&&op<=0xd7){b=a>>4;a&=15;REG(a);REG(b);lit=(int16_t)y;snprintf(rhs,sizeof rhs,"%d",lit);if(op==0xd1)add(&o,"r[%u]=(%d-r[%u])|0;",a,lit,b);else if(!binary(&o,op-0xd0,a,b,rhs,0,1))goto fail;}
