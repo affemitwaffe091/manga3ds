@@ -1,12 +1,12 @@
 # Manga3DS
 
 Experimental native Nintendo 3DS manga reader, targeting both Old and New 3DS.
-First milestone: an unmodified Tsuyoushi manga extension in QuickJS-ng with
+Historical first milestone: an unmodified Tsuyoushi manga extension in QuickJS-ng with
 an actual HTML/CSS selector engine and deterministic, synthetic HTTP responses.
-This is a runtime probe, not yet a usable reader.
+The initial runtime probe has since progressed to a functional reader on New 3DS.
 
 ## Build
-Requires devkitPro/devkitARM, libctru, a native C compiler, Python 3, Node/npm.
+Requires devkitPro/devkitARM, libctru, Citro2D/Citro3D, a native C compiler, Python 3, Node/npm.
 The DroidDeck checkout has an independent QuickJS checkout at deps/quickjs.
 For a new checkout:
     git clone https://github.com/quickjs-ng/quickjs.git deps/quickjs
@@ -14,7 +14,8 @@ For a new checkout:
     npm ci
     make test
     make
-Output: build/manga3ds.3dsx (Homebrew Launcher).
+Output: build/manga3ds.cia (native CIA reader). The Makefile also requires the
+listed makerom, bannertool and native portlibs dependencies.
 
 ## Compatibility probe
 - Tsuyoushi format mangareader-kei/1; no changes to the downloaded extension.
@@ -49,7 +50,8 @@ public release. No changes were made to Luna3DS or Ani3DS.
 DroidDeck native host test: PASS with 12 MiB QuickJS cap, 3,702,848 bytes
 live JS allocation at completion (not peak or total application RAM).
 ARMv6K cross-compile and 3DSX packaging: PASS.
-Actual Old/New 3DS execution has not yet been tested.
+This initial section describes the historical probe; later New 3DS reader and AOT
+hardware verification is documented below. Old 3DS remains unverified.
 The Intl shim currently supports English/UTC only; unsupported locales and
 time zones are rejected explicitly.
 
@@ -58,6 +60,14 @@ time zones are rejected explicitly.
 The CIA reader now has an experimental native APK-to-JavaScript AOT
 preparation path. It reads the official current protobuf extension
 index, converts selected simple methods from original APKs on-device,
-and runs them in a restricted QuickJS context. It does not yet execute
-the full scraper API. The existing Tsuyoushi reader is retained as a
+and runs them in a restricted QuickJS context. The first authenticated
+Dark Legacy Comics ABI profile supports end-to-end live reading on New 3DS;
+other APKs still require broader compatibility work. The existing Tsuyoushi reader is retained as a
 legacy fallback. See [the implementation and remaining milestones](docs/KEIYOUSHI-AOT.md).
+
+## Native reader
+
+GPU tiled rendering, fit-to-width and full-page modes, a touch overview,
+New 3DS next-page preparation and persistent chapter progress. See
+[reader architecture, controls and tests](docs/READER.md). Technical
+reference: [3dslibris](https://github.com/RigleGit/3dslibris).

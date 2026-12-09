@@ -1,0 +1,74 @@
+# Native image reader overhaul
+
+The Manga3DS reader is shared by the existing legacy source backend and
+the experimental Keiyoushi APK converter. This change does not modify
+the AOT compiler, API bindings or source compatibility profile.
+
+Technical inspiration: [3dslibris](https://github.com/RigleGit/3dslibris)
+by Rigle and the original dslibris contributors, particularly its
+fixed-layout tiled GPU renderer, touch overview and page preparation.
+The Manga3DS implementation is independently written in C, using
+libctru/Citro2D/Citro3D. No 3dslibris or MuPDF source was imported.
+
+## Reader controls
+
+* Default fit-to-width (ZL toggles full-page fit).
+* X/Y zoom; A rotates by 90 degrees; D-pad/Circle Pad pan.
+* Touch the full-page preview on the lower screen to move the viewport.
+* L/R turn pages; ZR toggles right-to-left page navigation.
+* SELECT switches the top screen to 800-sample wide mode on supported models.
+* X held + Y toggles fit and A held + Y toggles reading direction for
+  consoles without ZL/ZR. B returns to the page list, START exits.
+* Successful page opens record per-chapter progress on SD. Opening a
+  chapter again highlights the saved page if its page count matches.
+
+## Architecture and bounds
+
+* The same viewport geometry drives the GPU and CPU fallback paths.
+* GPU RGB565 textures use a bounded tile grid with a one-pixel sampling
+  halo, PICA200 Morton layout and linear filtering. A page is uploaded
+  once; panning/zooming only changes draw geometry. The top-screen target
+  is recreated when switching between 400 and 800 samples.
+* GPU textures have a 12 MiB cumulative cap and reserve at least 1 MiB
+  free linear memory. Allocation failures fall back to the CPU viewer;
+  textures are freed when replacing or leaving a page. An unlinked GPU
+  target is copied into the existing top framebuffer, avoiding interference
+  with the bottom console's RGB565 framebuffer.
+* One next page can be downloaded and decoded ahead on the existing
+  worker, using the same source session and its existing request/image
+  limits. This is enabled only on New 3DS for now; pan and zoom remain
+  usable while the next page is being prepared. Cache is RAM-only.
+* Reading progress keys are hashes of source, title URL and chapter URL.
+  Two alternating checked records retain the last valid save if a write
+  is interrupted. Records with a changed page count are not resumed.
+  No image or extension code is executed from the progress directory.
+
+## Tests
+
+- make viewport-test: geometry, portrait rotation, wide logical aspect,
+  touch mapping, guarded framebuffer bounds.
+- make reader-progress-test: stable keys, save/load, incompatible chapter
+  lengths and interrupted writes.
+- Host image decoder/viewport regression tests also passed with UBSan;
+  ASan could not initialize in the DroidDeck address-space environment.
+- CIA cross-build and hardware tests on physical New 3DS.
+
+The reader does not yet include a full cover/favourites library, seamless
+multi-page webtoon scrolling, offline chapter storage or CBZ import/export.
+Old 3DS hardware tests remain outstanding.
+
+Hardware verification, 2026-12-09:
+* The authenticated APK reader displayed the nine-page Fan Comic with
+  the new fit-width view, touch preview and next-page RAM preparation.
+  Touch moved the visible viewport and a prefetched page was displayed
+  without another network fetch at the time of the page turn.
+* The shared GPU renderer was then tested through the built-in source:
+  GPU tile upload/rendering, normal 400-sample mode, full 800-sample
+  wide mode (screenshot 800x480 with doubled vertical samples),
+  fit-to-width/full-page switching and right-to-left navigation.
+  Corrected the ARM depth sentinel, wide projection double scaling
+  and LCD mode presentation; enabled top double-buffering.
+* The saved page 2 was selected automatically after an app restart and
+  opening the same chapter again. Host live signed-APK regression
+  continued to pass: 1,000 chapters, original image request and
+  decoded 1008x2863 image.
