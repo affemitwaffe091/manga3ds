@@ -172,3 +172,26 @@ Pepper&Carrot archive. Host builds need mbedTLS crypto headers and library
 (`HOST_MBEDTLS_CFLAGS` and `HOST_MBEDTLS_LIBS` can override system defaults).
 References: [publisher metadata](https://github.com/keiyoushi/extensions/blob/repo/repo.json)
 and [Android v2 specification](https://source.android.com/docs/security/features/apksigning/v2).
+
+## Kotlin suspension
+
+`dex_aot_compile_resumable` compiles an original Kotlin suspend entry and its
+generated `ContinuationImpl` subclasses. A host-supplied descriptor selects
+one no-argument suspend interface method. The returned function takes the
+ordinary arguments and creates the final continuation. A synchronous result
+has `done: true` and `value`. A suspended result has `done: false`, the
+receiver, and one-shot `resume(value)` and `fail(error)` functions.
+
+The generated code runs the APK's own label switch and spilled-field accesses
+on resumption. Parent completion uses the compiled invokeSuspend methods and
+shares the entry's instruction budget. This API has no built-in I/O. It
+currently supports an explicitly bound suspension point, standard
+ContinuationImpl frames and failure propagation for methods without DEX catch
+handlers. It does not implement dispatchers, jobs, cancellation handlers,
+exception recovery or a complete coroutine library.
+
+`D8_JAR=/path/to/r8.jar KOTLINC=/path/to/kotlinc QJS=/path/to/qjs scripts/test-kotlin-aot.sh`
+builds a Kotlin fixture, converts the DEX with the native compiler and runs
+the generated JS. Host verification used Kotlin 2.1.20 and D8 8.6.27, with
+two suspensions, nested completion, saved local values, repeated resumption
+rejection, failure delivery, an immediate result and a tail suspension.

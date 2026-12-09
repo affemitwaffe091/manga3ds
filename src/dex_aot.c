@@ -106,7 +106,7 @@ static unsigned width(unsigned op){
  if(op==0x22||op==0x1f||op==0x20||(op>=0x52&&op<=0x5f))return 2;
  if((op>=0x6e&&op<=0x72)||(op>=0x74&&op<=0x78)||op==0x2b||op==0x2c||op==0x06||op==0x17)return 3;
  if(op==0x18)return 5;
- if(op==0x00||op==0x01||op==0x07||op==0x0e||op==0x0f||op==0x11||op==0x12||op==0x28||op==0x7b||op==0x7c|| (op>=0xb0&&op<=0xba))return 1;
+ if(op==0x27||op==0x00||op==0x01||op==0x07||op==0x0e||op==0x0f||op==0x11||op==0x12||op==0x28||op==0x7b||op==0x7c|| (op>=0xb0&&op<=0xba))return 1;
  if(op==0x02||op==0x08||op==0x13||op==0x15||op==0x1a||op==0x29||(op>=0x32&&op<=0x3d)||(op>=0x90&&op<=0x9a)||(op>=0xd0&&op<=0xd7)||(op>=0xd8&&op<=0xe2))return 2;
  if(op==0x03||op==0x09||op==0x14||op==0x1b||op==0x2a)return 3;
  return 0;
@@ -122,13 +122,13 @@ static unsigned instruction_width(const uint8_t *code,unsigned pc,unsigned count
  return w;
 }
 static int emit_string_call(const Dex *d,Out *out,const uint8_t *code,unsigned regs,unsigned outs,unsigned w){
- unsigned op=code[0],args=op==0x74?code[1]:code[1]>>4;
+ unsigned op=code[0],args=op>=0x74?code[1]:code[1]>>4;
  unsigned method=u16(code+2),packed=u16(code+4);
  if(method>=d->nm||!args||args>2||args>outs)return 0;
  const uint8_t *m=d->b+d->mo+8*method;
- if(!type_eq(d,u16(m),"Ljava/lang/String;"))return 0;
- unsigned receiver=op==0x74?packed:packed&15;
- unsigned arg=op==0x74?receiver+1:(packed>>4)&15;
+ if(!type_eq(d,u16(m),"Ljava/lang/String;")&&!type_eq(d,u16(m),"Ljava/lang/CharSequence;"))return 0;
+ unsigned receiver=op>=0x74?packed:packed&15;
+ unsigned arg=op>=0x74?receiver+1:(packed>>4)&15;
  if(receiver>=regs||(args==2&&arg>=regs))return 0;
  unsigned params=0;
  uint32_t name=u32(m+4),proto_id=u16(m+2);
@@ -220,7 +220,7 @@ static int wide_binary(Out *o,unsigned op,unsigned dst,unsigned left,unsigned ri
 
 static int emit_method(const Dex d,Bundle *bundle,Out *out,unsigned method,unsigned off,unsigned flags,
                        unsigned argc,const char *sig,char err[256]){
- Out o=*out;uint8_t *starts=NULL;const char *why;
+ Out o=*out;uint8_t *starts=NULL;const char *why;unsigned at=UINT32_MAX,opcode=0;
  why="Invalid code item or unsupported exception handlers";
  if(off%4||!range(&d,off,16))goto fail;const uint8_t *c=d.b+off;
  unsigned regs=u16(c),ins=u16(c+2);uint32_t count=u32(c+12);
@@ -249,7 +249,7 @@ static int emit_method(const Dex d,Bundle *bundle,Out *out,unsigned method,unsig
   if(starts[pc]==PADDING){pc++;continue;}
   if(starts[pc]!=INSTRUCTION){pc+=payload_width(code,pc,count,x);continue;}
   unsigned y=w>=2?u16(code+2*(pc+1)):0,z=w>=3?u16(code+2*(pc+2)):0;
-  int terminal=0;why="Invalid register, branch, literal, or return";
+  at=pc;opcode=op;int terminal=0;why="Invalid register, branch, literal, or return";
   if(!add(&o,"case %u:",pc))goto fail;
 #define REG(i) do{if((i)>=regs)goto fail;}while(0)
   switch(op){
@@ -278,10 +278,26 @@ static int emit_method(const Dex d,Bundle *bundle,Out *out,unsigned method,unsig
    }
    case 0x22:
     REG(a);why="Unsupported allocation or class initializer";
-    if(!emit_new(&d,&o,a,y))goto fail;break;
+    if(!emit_new(&d,bundle,&o,a,y))goto fail;break;
    case 0x1f:case 0x20:
     b=op==0x20?a>>4:a;if(op==0x20)a&=15;REG(a);REG(b);
-    if(!class_def(&d,y)&&!type_eq(&d,y,"Ljava/lang/Object;"))goto fail;
+    if(type_eq(&d,y,"Ljava/lang/String;")||type_eq(&d,y,"Ljava/lang/CharSequence;")){
+     if(op==0x20)add(&o,"r[%u]=Number(typeof r[%u]==='string');",a,b);
+     else add(&o,"if(r[%u]!==0&&typeof r[%u]!=='string')throw Error('DEX String cast');",a,a);
+     break;
+    }
+    if(bundle->suspend&&(type_eq(&d,y,"Lkotlin/coroutines/Continuation;")||type_eq(&d,y,bundle->suspend->owner))){
+     const char *test=type_eq(&d,y,bundle->suspend->owner)?"endpoints.has(v)":"v===root||Number.isInteger(v?.resumeId)";
+     add(&o,"{const v=r[%u];",b);
+     if(op==0x20)add(&o,"r[%u]=Number(%s);}",a,test);
+     else add(&o,"if(v!==0&&!(%s))throw Error('DEX cast');}",test);
+     break;
+    }
+    if(type_eq(&d,y,"Ljava/lang/Object;")){
+     if(op==0x20)add(&o,"r[%u]=Number(r[%u]!==0);",a,b);
+     break;
+    }
+    if(!class_def(&d,y))goto fail;
     if(op==0x20)add(&o,"r[%u]=Number(isa(r[%u],%u));",a,b,y);
     else add(&o,"if(r[%u]!==0&&!isa(r[%u],%u))throw Error('DEX cast');",a,b,y);
     break;
@@ -291,7 +307,8 @@ static int emit_method(const Dex d,Bundle *bundle,Out *out,unsigned method,unsig
     if(!emit_field(&d,&o,op,a,b,y,regs))goto fail;break;
    case 0x6e:case 0x6f:case 0x70:case 0x71:case 0x72:case 0x78:case 0x74:case 0x75:case 0x76:case 0x77:
     why="Unresolved invoke or incompatible method signature";
-    if((op==0x6e||op==0x74)&&y<d.nm&&type_eq(&d,u16(d.b+d.mo+8*y),"Ljava/lang/String;")){
+    if(y<d.nm&&(((op==0x6e||op==0x74)&&type_eq(&d,u16(d.b+d.mo+8*y),"Ljava/lang/String;"))||
+                  ((op==0x72||op==0x78)&&type_eq(&d,u16(d.b+d.mo+8*y),"Ljava/lang/CharSequence;")))){
      if(!emit_string_call(&d,&o,code+2*pc,regs,u16(c+4),w))goto fail;
     }else if(!emit_call(&d,bundle,&o,method,code+2*pc,regs,u16(c+4),w))goto fail;
     break;
@@ -321,6 +338,7 @@ static int emit_method(const Dex d,Bundle *bundle,Out *out,unsigned method,unsig
    case 0x1a:case 0x1b:REG(a);add(&o,"r[%u]=",a);if(!literal(&d,(uint32_t)y|((uint32_t)z<<16),&o))goto fail;add(&o,";");break;
    case 0x2b:case 0x2c:
     REG(a);if(!emit_switch(&o,code,starts,count,pc,a,op==0x2c))goto fail;terminal=1;break;
+   case 0x27:REG(a);add(&o,"throw r[%u]||Error('DEX null throw');",a);terminal=1;break;
    case 0x28:case 0x29:case 0x2a:
     lit=op==0x28?(int8_t)a:op==0x29?(int16_t)y:(int32_t)((uint32_t)y|((uint32_t)z<<16));
     if(!jump(&o,starts,count,(int64_t)pc+lit))goto fail;terminal=1;break;
@@ -345,13 +363,13 @@ static int emit_method(const Dex d,Bundle *bundle,Out *out,unsigned method,unsig
  }
  if(!add(&o,"default:throw Error('DEX PC');}}throw Error('DEX instruction limit');})"))goto fail;
  free(starts);*out=o;return 1;
-fail:snprintf(err,256,"%s",why);
+fail:if(at!=UINT32_MAX)snprintf(err,256,"method %u pc %u (0x%02x): %s",method,at,opcode,why);else snprintf(err,256,"%s",why);
 failmsg:free(starts);*out=o;return 0;
 }
 
-int dex_aot_compile_bound(const void *image,size_t size,const char *cls,const char *name,const char *sig,
-                          const DexProperty *properties,size_t property_count,char **js,char err[256]){
- Dex d={0};Bundle bundle={.properties=properties,.property_count=property_count};Out out={0};*js=NULL;
+static int compile_bundle(const void *image,size_t size,const char *cls,const char *name,const char *sig,
+                          const DexProperty *properties,size_t property_count,const DexSuspendPoint *point,char **js,char err[256]){
+ Dex d={0};Bundle bundle={.properties=properties,.property_count=property_count,.suspend=point};Out out={0};*js=NULL;
  uint32_t entry=0,off=0,flags=0;unsigned argc=0;
  const char *why="Invalid DEX or unsupported entry method";
  if(!open_dex(&d,image,size)||d.nt>65536||d.nc>65535||!cls||!name||!sig||
@@ -368,6 +386,21 @@ int dex_aot_compile_bound(const void *image,size_t size,const char *cls,const ch
      "function float(v){if(!scratch)scratch=new DataView(new ArrayBuffer(4));scratch.setInt32(0,v);return scratch.getFloat32(0);}"
      "const isa=(v,t)=>!!(v&&Array.isArray(v.types)&&v.types.includes(t));"
      "function fields(v,t){if(!isa(v,t))throw Error('DEX receiver');return v.fields;}");
+ if(point){
+  const char *suffix="Lkotlin/coroutines/Continuation;)Ljava/lang/Object;";
+  size_t len=strlen(sig),tail=strlen(suffix);
+  if(!point->owner||!point->method||len<tail||strcmp(sig+len-tail,suffix))goto fail;
+  add(&out,"const root={},marker={},failure=Symbol(),endpoints=new Set();let pending;");
+  unsigned index=!(flags&8);
+  for(const char *p=sig+1;*p!=')';p++,index++){
+   if(*p=='L'){
+    const char *last=strchr(p,';');
+    if((size_t)(last-p+1)==strlen(point->owner)&&!memcmp(p,point->owner,last-p+1))
+     add(&out,"if(input[%u]!=null)endpoints.add(input[%u]);",index,index);
+    p=last;
+   }
+  }
+ }
  enqueue(&bundle,entry);
  for(unsigned i=0;i<bundle.count;i++){
   unsigned id=bundle.ids[i];char descriptor[DESCRIPTOR_LIMIT];
@@ -383,11 +416,30 @@ int dex_aot_compile_bound(const void *image,size_t size,const char *cls,const ch
   }
   add(&out,";");
  }
- if(!add(&out,"return m[%u](...input);})",entry))goto fail;
+ if(point){
+  add(&out,"function step(v){if(v!==marker)return {done:true,value:v};"
+      "if(!pending)throw Error('Missing suspension');const p=pending;pending=null;let used=false;"
+      "function advance(x){if(used)throw Error('Already resumed');used=true;let f=p.frame;"
+      "while(f!==root){if(!f||!m[f.resumeId]||--fuel<0)throw Error('Invalid continuation');"
+      "x=m[f.resumeId](f,x);if(x===marker)return step(x);f=f.parent;}"
+      "if(x?.[failure])throw x.error;return step(x);}"
+      "return {done:false,receiver:p.receiver,resume:advance,fail:e=>advance({[failure]:true,error:e})};}"
+      "return step(m[%u](...input,root));})",entry);
+ }else add(&out,"return m[%u](...input);})",entry);
+ if(out.bad)goto fail;
  free(d.classes);*js=out.p;err[0]=0;return 0;
 fail:snprintf(err,256,"%s",out.bad?"AOT bundle size limit":why);free(out.p);free(d.classes);return -1;
 }
 
+int dex_aot_compile_bound(const void *image,size_t size,const char *cls,const char *name,const char *sig,
+                          const DexProperty *properties,size_t property_count,char **js,char err[256]){
+ return compile_bundle(image,size,cls,name,sig,properties,property_count,NULL,js,err);
+}
+int dex_aot_compile_resumable(const void *image,size_t size,const char *cls,const char *name,const char *sig,
+                             const DexSuspendPoint *point,char **js,char err[256]){
+ if(!point){*js=NULL;snprintf(err,256,"Missing suspend point");return -1;}
+ return compile_bundle(image,size,cls,name,sig,NULL,0,point,js,err);
+}
 int dex_aot_compile(const void *image,size_t size,const char *cls,const char *name,const char *sig,char **js,char err[256]){
  return dex_aot_compile_bound(image,size,cls,name,sig,NULL,0,js,err);
 }

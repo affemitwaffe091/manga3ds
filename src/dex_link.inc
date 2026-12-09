@@ -3,7 +3,7 @@
 #define METHOD_LIMIT 96
 #define HIERARCHY_LIMIT 48
 #define DESCRIPTOR_LIMIT 1024
-typedef struct {unsigned ids[METHOD_LIMIT],count;unsigned work;const DexProperty *properties;size_t property_count;} Bundle;
+typedef struct {unsigned ids[METHOD_LIMIT],count;unsigned work;const DexProperty *properties;size_t property_count;const DexSuspendPoint *suspend;} Bundle;
 
 static const uint8_t *class_def(const Dex *d,unsigned type){
  if(type>=d->nt||!d->classes[type])return NULL;
@@ -68,10 +68,11 @@ static int extends_type(const Dex *d,unsigned child,unsigned parent){
 
 /* Static storage and class initializers are not yet lowered. Reject an
  * active use when initialization could have observable effects. */
-static int plain_class(const Dex *d,unsigned type,Out *lineage){
+static int plain_class(const Dex *d,unsigned type,Out *lineage,int coroutine){
  for(unsigned depth=0;depth<HIERARCHY_LIMIT;depth++){
   if(lineage&&!add(lineage,"%s%u",depth?",":"",type))return 0;
   if(type_eq(d,type,"Ljava/lang/Object;"))return 1;
+  if(coroutine&&type_eq(d,type,"Lkotlin/coroutines/jvm/internal/ContinuationImpl;"))return 1;
   const uint8_t *cls=class_def(d,type);
   int initializer=0;
   if(!cls||u32(cls+12)||declared(d,cls,0,0,NULL,&initializer)<0||initializer)return 0;
@@ -80,12 +81,14 @@ static int plain_class(const Dex *d,unsigned type,Out *lineage){
  return 0;
 }
 
-static int emit_new(const Dex *d,Out *out,unsigned dest,unsigned type){
+static int emit_new(const Dex *d,Bundle *b,Out *out,unsigned dest,unsigned type){
+ if(b->suspend&&type_eq(d,type,"Ljava/lang/IllegalStateException;"))
+  return add(out,"r[%u]=new Error();",dest);
  if(type_eq(d,type,"Ljava/lang/StringBuilder;"))
   return add(out,"r[%u]={builder:true,text:null};",dest);
  const uint8_t *cls=class_def(d,type);
  if(!cls||(u32(cls+4)&0x600))return 0;
- return add(out,"r[%u]={types:[",dest)&&plain_class(d,type,out)&&add(out,"],fields:Object.create(null)};");
+ return add(out,"r[%u]={types:[",dest)&&plain_class(d,type,out,b->suspend!=NULL)&&add(out,"],fields:Object.create(null)};");
 }
 
 static int emit_field(const Dex *d,Out *out,unsigned op,unsigned value,unsigned obj,unsigned ref,unsigned regs){
@@ -183,6 +186,32 @@ static int emit_call(const Dex *d,Bundle *b,Out *out,unsigned caller,const uint8
  if(!signature(d,ref,sig,&argc))return 0;
  const uint8_t *m=d->b+d->mo+8*ref;
  unsigned owner=u16(m),name=u32(m+4);
+ if(b->suspend){
+  if(kind==4&&words==2&&type_eq(d,owner,b->suspend->owner)&&eq(d,name,b->suspend->method)&&
+     !strcmp(sig,"(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;")){
+   if(width!=4||ins[6]!=0x0c||ins[7]>=regs)return 0;
+   return add(out,"if(!endpoints.has(r[%u])||pending)throw Error('DEX suspend receiver');"
+              "pending={receiver:r[%u],frame:r[%u]};r[%u]=marker;",args[0],args[0],args[1],ins[7]);
+  }
+  if(kind==3&&!words&&type_eq(d,owner,"Lkotlin/coroutines/intrinsics/IntrinsicsKt;")&&
+     eq(d,name,"getCOROUTINE_SUSPENDED")&&!strcmp(sig,"()Ljava/lang/Object;"))
+   return width==4&&ins[6]==0x0c&&ins[7]<regs&&add(out,"r[%u]=marker;",ins[7]);
+  if(kind==3&&words==1&&width==3&&type_eq(d,owner,"Lkotlin/ResultKt;")&&eq(d,name,"throwOnFailure")&&
+     !strcmp(sig,"(Ljava/lang/Object;)V"))return add(out,"if(r[%u]?.[failure])throw r[%u].error;",args[0],args[0]);
+  if(kind==2&&words==2&&width==3&&type_eq(d,owner,"Ljava/lang/IllegalStateException;")&&
+     eq(d,name,"<init>")&&!strcmp(sig,"(Ljava/lang/String;)V"))return add(out,"r[%u].message=r[%u];",args[0],args[1]);
+  if(kind==2&&words==2&&width==3&&type_eq(d,owner,"Lkotlin/coroutines/jvm/internal/ContinuationImpl;")&&
+     eq(d,name,"<init>")&&!strcmp(sig,"(Lkotlin/coroutines/Continuation;)V")){
+   unsigned type=u16(d->b+d->mo+8*caller);const uint8_t *cls=class_def(d,type);
+   if(!cls||u32(cls+8)!=owner)return 0;
+   for(unsigned i=0;i<d->nm;i++){
+    const uint8_t *m=d->b+d->mo+8*i;unsigned n;
+    if(u16(m)==type&&eq(d,u32(m+4),"invokeSuspend")&&proto(d,u16(m+2),"(Ljava/lang/Object;)Ljava/lang/Object;",&n))
+     return enqueue(b,i)&&add(out,"r[%u].parent=r[%u];r[%u].resumeId=%u;",args[0],args[1],args[0],i);
+   }
+   return 0;
+  }
+ }
  if(type_eq(d,owner,"Ljava/lang/StringBuilder;")){
   if(!words)return 0;
   add(out,"{const s=r[%u];if(!s||s.builder!==true)throw Error('DEX builder');",args[0]);
@@ -218,7 +247,7 @@ static int emit_call(const Dex *d,Bundle *b,Out *out,unsigned caller,const uint8
   if(!resolve(d,start,ref,0,&target)||!!(target.flags&8)!=(kind==3))return 0;
  }
  if(kind==2&&target.id!=ref)return 0;
- if(kind==3&&owner!=caller_type&&!plain_class(d,owner,NULL))return 0;
+ if(kind==3&&owner!=caller_type&&!plain_class(d,owner,NULL,b->suspend!=NULL))return 0;
  if((kind==0||kind==1)&&(target.flags&(2|0x10000)))return 0;
  if(kind==2&&!(target.flags&(2|0x10000)))return 0;
  if(kind==3&&eq(d,name,"<clinit>"))return 0;
