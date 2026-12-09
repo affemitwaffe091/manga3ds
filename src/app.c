@@ -42,6 +42,8 @@ static MangaView view={100,0,0,0};
 static bool busy,dirty=true,wide,wideAllowed,keiRegistry,keiReading,gpuActive,rtl;
 static json_t *keiResult;
 static unsigned filtered[3000],filteredCount;
+/* Deliberate session-only opt-in. Never enabled by a downloaded index. */
+static bool includeAdult,contentPrompt;
 static const char *str(json_t *j,const char *k){const char *s=json_string_value(json_object_get(j,k));return s?s:"";}
 static json_t *items(json_t *j){return json_object_get(j,"items");}
 static void replace(json_t **dest,json_t *value){json_decref(*dest);*dest=value;}
@@ -60,7 +62,7 @@ static void worker_main(void *arg){
   char *json=NULL;
   if(job->action==FETCH_KEI){
    runtime_close(r);r=NULL;kei_reader_close(k);k=NULL;
-   job->result=kei_index_fetch(&job->cancel,job->error);job->rc=job->result?0:-1;
+   job->result=kei_index_fetch_all(&job->cancel,job->error);job->rc=job->result?0:-1;
   }else if(job->action==PREPARE_KEI){
    runtime_close(r);r=NULL;kei_reader_close(k);k=NULL;
    job->result=kei_prepare_session(job->meta,KEI_CACHE,job->newer,&k,&job->cancel,job->error);job->rc=job->result?0:-1;
@@ -141,7 +143,7 @@ static void maybe_prefetch(void){
 static void reload(void){replace(&installed,store_list(MANGA_STORE));}
 static void apply_filter(void){
  filteredCount=0;size_t i;json_t *e;
- json_array_foreach(registry,i,e)if(filteredCount<3000&&(!*filter||strcasestr(str(e,"name"),filter)||strcasestr(str(e,"lang"),filter)))filtered[filteredCount++]=i;
+ json_array_foreach(registry,i,e)if(filteredCount<3000&&(!keiRegistry||kei_entry_visible(e,includeAdult))&&(!*filter||strcasestr(str(e,"name"),filter)||strcasestr(str(e,"lang"),filter)))filtered[filteredCount++]=i;
  selected=0;
 }
 static unsigned count(void){
@@ -160,6 +162,10 @@ static void draw_menu(void){
  printf("Manga3DS AOT dev | %s\n",w.newer?"N3DS":"O3DS");
  puts("---------------------------------------");
  const char *names[]={"Sources","Extension registry","Manga catalogue","Chapters","Pages","Reader","APK conversion probe","Converted APK catalogue"};
+ if(screen==REGISTRY&&keiRegistry&&contentPrompt){
+  puts("Content settings\n\n18+ content is hidden by default.\nEnable mixed and NSFW extensions?\n\nA: enable for this session\nB: keep safe-only list");
+  return;
+ }
  printf("%s",names[screen]);if(screen==CATALOG)printf(" | %s %u",mode,sourcePage);puts("");
  if(screen==KEI_RESULT){
   json_t *v=json_object_get(keiResult,"values");char name[35],base[80];safe_text(name,sizeof name,str(v,"name"));safe_text(base,sizeof base,str(v,"baseUrl"));
@@ -178,11 +184,14 @@ static void draw_menu(void){
   printf("Page %u/%u %s %u%% %s\n",readerPage+1,(unsigned)json_array_size(items(pages)),view.fit_width?((view.rotate&1)?"Side":"Width"):"Page",view.zoom,gpuActive?"GPU":"CPU");
   printf("\x1b[24;0H%s  L/R: page X/Y: zoom\nA: rotate SELECT: wide\nZL: fit ZR: direction B: back",rtl?"RTL":"LTR");
  }else{
+  if(screen==REGISTRY&&keiRegistry)printf("NSFW: %s | Y: content settings\n",includeAdult?"ON":"OFF");
   unsigned n=count(),start=selected>9?selected-9:0;
   if(n)printf("%u / %u\n",selected+1,n);else puts("No entries");
   for(unsigned i=start;i<n&&i<start+11;i++){
    char name[34];const char *s=screen==SOURCES&&i==0?"Dark Legacy Comics (built-in)":screen==SOURCES&&i==1?"Keiyoushi APKs (experimental)":screen==SOURCES&&i==2?"Legacy Tsuyoushi registry":str(entry(i),screen==KEI_CATALOG?"title":"name");
-   safe_text(name,sizeof name,s);printf("%c %s\n",i==selected?'>':' ',name);
+   int warning=screen==REGISTRY&&keiRegistry?(int)json_integer_value(json_object_get(entry(i),"warning")):KEI_SAFE;
+   const char *tag=warning==KEI_NSFW?"[18+] ":warning==KEI_MIXED?"[Mix] ":"";
+   safe_text(name,sizeof name-strlen(tag),s);printf("%c %s%s\n",i==selected?'>':' ',tag,name);
   }
   if(screen==SOURCES)puts("A: open | Y: remove installed");
   else if(screen==REGISTRY)puts(keiRegistry?"A: convert probe | X: filter | B: back":"A: install | X: filter | B: back");
@@ -297,6 +306,11 @@ static void back(void){
 static void input(u32 down,u32 held){
  if(busy&&!(prefetching&&screen==READING)){if(down&KEY_B){atomic_store(&w.cancel,true);note("Cancelling...");}return;}
  if(prefetching&&(down&KEY_B)){atomic_store(&w.cancel,true);back();return;}
+ if(screen==REGISTRY&&keiRegistry&&contentPrompt){
+  if(down&KEY_B){contentPrompt=false;note("Safe-only list retained");}
+  else if(down&KEY_A){includeAdult=true;contentPrompt=false;apply_filter();note("18+ sources enabled for this session");}
+  return;
+ }
  if(down&KEY_B){back();return;}
  if(screen==KEI_RESULT){
   if((down&KEY_A)&&json_is_true(json_object_get(keiResult,"catalogueSupported"))){screen=KEI_CATALOG;selected=0;dirty=true;}
@@ -324,6 +338,11 @@ static void input(u32 down,u32 held){
  if((down&KEY_DOWN)&&selected+1<n){selected++;dirty=true;}
  if((down&KEY_UP)&&selected){selected--;dirty=true;}
  if(screen!=CATALOG){if((down&KEY_R)&&n){selected=selected+10<n?selected+10:n-1;dirty=true;}if(down&KEY_L){selected=selected>10?selected-10:0;dirty=true;}}
+ if(screen==REGISTRY&&keiRegistry&&(down&KEY_Y)){
+  if(includeAdult){includeAdult=false;apply_filter();note("Mixed and NSFW sources hidden");}
+  else{contentPrompt=true;dirty=true;}
+  return;
+ }
  if(screen==REGISTRY&&(down&KEY_X)){if(keyboard(filter,sizeof filter)){apply_filter();note("Filtered registry");}dirty=true;return;}
  if(screen==SOURCES&&(down&KEY_Y)&&selected>=3){if(!store_remove(MANGA_STORE,entry(selected))){reload();selected=0;note("Extension removed");}else note("Remove failed");return;}
  if(screen==CATALOG){
@@ -339,6 +358,7 @@ static void input(u32 down,u32 held){
   snprintf(sourceKey,sizeof sourceKey,"legacy:%s",selected==0?"builtin-darklegacy":str(entry(selected),"id"));
   sourcePage=1;strcpy(mode,"popular");query[0]=0;submit(OPEN_SOURCE,0,entry(selected));
  }else if(screen==REGISTRY){
+  if(keiRegistry&&!kei_entry_visible(entry(selected),includeAdult)){note("Source hidden by content settings");return;}
   if(keiRegistry)snprintf(sourceKey,sizeof sourceKey,"apk:%s",str(entry(selected),"pkg"));
   submit(keiRegistry?PREPARE_KEI:INSTALL,0,entry(selected));
  }

@@ -48,7 +48,12 @@ int kei_entry_valid(json_t *e){
  return json_is_object(e)&&p&&!strncmp(p,"eu.kanade.tachiyomi.extension.",sizeof("eu.kanade.tachiyomi.extension.")-1)&&token(p,159)&&
  name&&*name&&strlen(name)<=256&&token(version,80)&&token(lang,20)&&apk_url(str(e,"apk"))&&
  json_integer_value(json_object_get(e,"code"))>0&&json_integer_value(json_object_get(e,"code"))<=UINT32_MAX&&
- json_integer_value(json_object_get(e,"warning"))==1;
+ json_is_integer(json_object_get(e,"warning"))&&
+ json_integer_value(json_object_get(e,"warning"))>=KEI_SAFE&&
+ json_integer_value(json_object_get(e,"warning"))<=KEI_NSFW;
+}
+bool kei_entry_visible(json_t *e,bool include_adult){
+ return kei_entry_valid(e)&&(include_adult||json_integer_value(json_object_get(e,"warning"))==KEI_SAFE);
 }
 static int setstr(json_t *e,const char *k,Slice b,size_t max){
  if(!b.n||b.n>max||memchr(b.p,0,b.n)||json_object_get(e,k))return 0;
@@ -87,7 +92,7 @@ static json_t *entry(Slice s){
  return e;
 bad:json_decref(e);return NULL;
 }
-json_t *kei_index_parse(const unsigned char *data,size_t len,char err[256]){
+static json_t *parse_index(const unsigned char *data,size_t len,bool include_adult,char err[256]){
  unsigned char *plain=NULL;json_t *out=NULL;const char *why="Invalid Keiyoushi protobuf index";
  if(!data||!len||len>INDEX_CAP)goto fail;
  if(len>=2&&data[0]==0x1f&&data[1]==0x8b){
@@ -104,15 +109,26 @@ json_t *kei_index_parse(const unsigned char *data,size_t len,char err[256]){
  out=json_array();if(!out)goto fail;unsigned count=0;
  while((rc=next(&list,&f))>0)if(f.id==1){
   if(f.wire!=2||++count>ENTRY_CAP)goto fail;
-  json_t *e=entry(f.bytes);if(e&&json_array_append_new(out,e))goto fail;
+  json_t *e=entry(f.bytes);
+  if(e){if(!kei_entry_visible(e,include_adult))json_decref(e);
+        else if(json_array_append_new(out,e))goto fail;}
  }
  if(rc<0||!json_array_size(out))goto fail;
  free(plain);err[0]=0;return out;
 fail:free(plain);json_decref(out);snprintf(err,256,"%s",why);return NULL;
 }
-json_t *kei_index_fetch(atomic_bool *cancel,char err[256]){
+json_t *kei_index_parse(const unsigned char *data,size_t len,char err[256]){
+ return parse_index(data,len,false,err);
+}
+json_t *kei_index_parse_all(const unsigned char *data,size_t len,char err[256]){
+ return parse_index(data,len,true,err);
+}
+static json_t *fetch_index(atomic_bool *cancel,bool include_adult,char err[256]){
  NetBudget budget={cancel,net_now()+20000,0,0};Response r={0};char msg[160];
  if(net_request(&budget,KEI_INDEX_URL,"GET",NULL,0,NULL,0,&r,msg)){snprintf(err,256,"%s",msg);return NULL;}
- json_t *out=NULL;if(r.status==200)out=kei_index_parse(r.data,r.len,err);else snprintf(err,256,"Keiyoushi HTTP %ld",r.status);
+ json_t *out=NULL;if(r.status==200)out=parse_index(r.data,r.len,include_adult,err);else snprintf(err,256,"Keiyoushi HTTP %ld",r.status);
  net_free(&r);return out;
 }
+
+json_t *kei_index_fetch(atomic_bool *cancel,char err[256]){return fetch_index(cancel,false,err);}
+json_t *kei_index_fetch_all(atomic_bool *cancel,char err[256]){return fetch_index(cancel,true,err);}

@@ -329,3 +329,24 @@ Physical N3DS verification (2026-12-09):
   1008x2863 comic image. The final CIA was installed and left in the reader.
   A repeat diagnostic cache save can still warn on FAT, but has no effect
   on the live session.
+
+## Registry content preference (2026-12-09)
+
+The Keiyoushi browser keeps the validated index in memory and shows safe
+extensions by default. Y opens a separate content confirmation screen;
+A explicitly enables mixed and NSFW entries for the current app session,
+B cancels, and Y disables the preference again. Entries have [Mix] or
+[18+] labels. Restarting the app resets the preference to safe-only.
+X remains the independent name/language filter. No change to APK
+authentication, trusted URL validation, or reader compatibility.
+
+The default parser API still returns safe entries only. The explicit
+all-category parser accepts only recognized warning values and otherwise
+identical metadata constraints. The UI applies the selected preference
+both when building the visible list and when selecting an APK.
+The preference applies to Keiyoushi, not the legacy registry.
+
+Host index regression: the retained upstream fixture has 1,726 valid
+entries (627 safe, 609 mixed, 490 NSFW). Both parser modes reject truncated
+gzip, unknown/missing warnings and untrusted download URLs. The reader
+CIA cross-build passed.
