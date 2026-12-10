@@ -12,15 +12,25 @@ libctru/Citro2D/Citro3D. No 3dslibris or MuPDF source was imported.
 
 ## Reader controls
 
-* Default fit-to-width (ZL toggles full-page fit).
-* X/Y zoom; A rotates by 90 degrees; D-pad/Circle Pad pan.
-* Touch the full-page preview on the lower screen to move the viewport.
-* L/R turn pages; ZR toggles right-to-left page navigation.
-* SELECT switches the top screen to 800-sample wide mode on supported models.
-* X held + Y toggles fit and A held + Y toggles reading direction for
-  consoles without ZL/ZR. B returns to the page list, START exits.
-* Successful page opens record per-chapter progress on SD. Opening a
-  chapter again highlights the saved page if its page count matches.
+* Select a chapter to open it directly at the saved page (or page one).
+  The intermediate page-selection screen has been removed.
+* X on the chapter list, or its mode touch button, switches between
+  Page and Strip. Page is the launch default; the selection is retained
+  for the app session.
+* In the reader, tap the mode button on the bottom screen or press L+R
+  together to switch modes without reopening the chapter.
+* Page mode: fit-to-width (ZL toggles full-page fit), X/Y zoom,
+  A rotates by 90 degrees, and D-pad/Circle Pad pan.
+* Strip mode: hold Up/Down or use the Circle Pad to scroll vertically
+  across consecutive pages at a fixed fit-to-width scale.
+* L/R turn pages in both modes. ZR toggles right-to-left page navigation
+  in Page mode. X held + Y toggles fit and A held + Y toggles direction
+  on consoles without ZL/ZR.
+* Touch the current page preview on the lower screen to move its viewport.
+  B returns directly to chapters, SELECT returns to sources, START exits.
+* 800-sample display is automatic on supported models.
+* Successful page opens record per-chapter progress on SD, including
+  strip transitions. Progress is page-granular, not a pixel offset.
 
 ## Architecture and bounds
 
@@ -29,15 +39,17 @@ libctru/Citro2D/Citro3D. No 3dslibris or MuPDF source was imported.
   halo, PICA200 Morton layout and linear filtering. A page is uploaded
   once; panning/zooming only changes draw geometry. The top-screen target
   is recreated when switching between 400 and 800 samples.
-* GPU textures have a 12 MiB cumulative cap and reserve at least 1 MiB
-  free linear memory. Allocation failures fall back to the CPU viewer;
+* GPU textures have a 12 MiB cap per cached page (two GPU texture
+  sets in Strip mode) and reserve at least 1 MiB free linear memory. Allocation failures fall back to the CPU viewer;
   textures are freed when replacing or leaving a page. An unlinked GPU
   target is copied into the existing top framebuffer, avoiding interference
   with the bottom console's RGB565 framebuffer.
 * One next page can be downloaded and decoded ahead on the existing
   worker, using the same source session and its existing request/image
-  limits. This is enabled only on New 3DS for now; pan and zoom remain
-  usable while the next page is being prepared. Cache is RAM-only.
+  limits. It is enabled on New 3DS in either mode, and in Strip mode
+  on other hardware. Pan remains usable while the next page is being
+  prepared. On New 3DS, Strip also retains the immediately preceding
+  page in RAM for reverse scrolling. Cache is RAM-only.
 * Reading progress keys are hashes of source, title URL and chapter URL.
   Two alternating checked records retain the last valid save if a write
   is interrupted. Records with a changed page count are not resumed.
@@ -53,8 +65,8 @@ libctru/Citro2D/Citro3D. No 3dslibris or MuPDF source was imported.
   ASan could not initialize in the DroidDeck address-space environment.
 - CIA cross-build and hardware tests on physical New 3DS.
 
-The reader does not yet include a full cover/favourites library, seamless
-multi-page webtoon scrolling, offline chapter storage or CBZ import/export.
+The reader does not yet include a full cover/favourites library, offline
+chapter storage or CBZ import/export.
 Old 3DS hardware tests remain outstanding.
 
 Hardware verification, 2026-12-09:
@@ -215,3 +227,27 @@ Dependency licenses are retained in docs/licenses. On physical New 3DS,
 Atsumaru decoded AVIF pages and uploaded them to the GPU tiled renderer;
 scrolling logged 60.1 FPS over 120 frames. Old 3DS, animation, unusual AVIF
 transforms, and all high-bit-depth/color-profile variants are not verified.
+
+
+## Direct chapter opening and continuous strip mode (2026-12-10)
+
+Page mode retains the existing controls. Strip mode keeps a logical vertical
+offset and independently draws the current and next images in a single frame
+without concatenating their full-resolution pixel buffers. The GPU caches
+two texture sets and prepares the upcoming page when its decode completes.
+A CPU compositor is available if GPU allocation fails. Very short images
+occupy a minimum one-screen slot, with aspect-preserving padding. If the next
+page has not arrived, scrolling stops at the current page's end until it
+is ready; a new directional press can retry failed prefetching.
+
+Physical New 3DS verification using Atsumaru: opened the chapter directly,
+resumed page 2, switched to Strip before opening, held Down to cross from
+page 2 to 3, held Up to return to page 2, switched to Page using the reader
+touch button, returned directly to the chapter list with B, reopened at
+saved page 2, advanced to page 3 using R, and exited via START. Bottom
+screen captures confirmed the page numbers and GPU mode. Strip scroll
+samples reported 56.1–60.3 FPS; individual slow intervals remain.
+Host viewport regression verifies the two-page seam at both widths and
+padding for short images. UI and prefilter regressions passed.
+Old 3DS hardware, extreme page sizes and all sources were not separately
+tested in this iteration.

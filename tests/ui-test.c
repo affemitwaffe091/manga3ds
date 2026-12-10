@@ -24,7 +24,11 @@ int main(void){
  u.screen=1;u.rows=rows;
  for(unsigned i=0;i<8;i++){u.source=json_array_get(sources,i);ui_draw_top(&u,top,800);ui_draw_bottom(&u,bottom);hashes[i]=hash(top,TOP);for(unsigned j=0;j<i;j++)assert(hashes[j]!=hashes[i]);}
  assert(ui_touch(&u,20,40)==UI_TOUCH_MODE);assert(ui_touch(&u,200,40)==UI_TOUCH_SEARCH);assert(ui_touch(&u,100,220)==UI_TOUCH_PICKER);
- for(unsigned sc=2;sc<=4;sc++){u.screen=sc;ui_draw_top(&u,top,800);ui_draw_bottom(&u,bottom);}
+ u.screen=2;ui_draw_top(&u,top,800);ui_draw_bottom(&u,bottom);
+ assert(ui_touch(&u,240,45)==UI_TOUCH_READER_MODE);
+ u.screen=4;ui_draw_top(&u,top,800);ui_draw_bottom(&u,bottom);
+ assert(ui_touch(&u,240,27)==UI_TOUCH_READER_MODE);
+ u.strip=true;ui_draw_bottom(&u,bottom);
  assert(ui_touch(&u,260,195)==UI_TOUCH_PICKER);assert(ui_touch(&u,160,195)==UI_TOUCH_PICKER);u.screen=1;u.source=json_array_get(sources,5);assert(ui_touch(&u,160,195)==UI_TOUCH_MATURE);
  for(unsigned i=0;i<16;i++){assert(top[TOP+i]==0xa5);assert(bottom[BOT+i]==0x5a);}
  json_decref(pages);json_decref(chapters);json_decref(catalog);json_decref(rows);json_decref(sources);

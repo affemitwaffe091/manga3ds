@@ -43,9 +43,10 @@ unsigned ui_columns(const MangaUI *u){return u->screen==0?2:u->screen==1?active(
 unsigned ui_bottom_start(const MangaUI *u){unsigned n=u->screen==0?8:4;return u->selected/n*n;}
 int ui_touch(const MangaUI *u,int x,int y){
  if(u->confirm)return y>=176?(x<160?UI_TOUCH_OPEN:UI_TOUCH_BACK):-1;
- if(u->screen==4){if(y>=181&&y<211)return x<160?UI_TOUCH_BACK:UI_TOUCH_PICKER;return -1;}
+ if(u->screen==4){if(y>=20&&y<39&&x>=205)return UI_TOUCH_READER_MODE;if(y>=181&&y<211)return x<160?UI_TOUCH_BACK:UI_TOUCH_PICKER;return -1;}
  if(y>=208){if(u->screen==0)return x<160?UI_TOUCH_SETTINGS:UI_TOUCH_OPEN;return x<80?UI_TOUCH_BACK:x<160?UI_TOUCH_PICKER:x<240?UI_TOUCH_PREV:UI_TOUCH_NEXT;}
  if(u->screen==1&&active(u)->style==5&&y>=187&&y<208)return UI_TOUCH_MATURE;
+ if(u->screen==2&&y>=32&&y<60&&x>=180)return UI_TOUCH_READER_MODE;
  if(u->screen==1&&y>=32&&y<60)return x<110?UI_TOUCH_MODE:UI_TOUCH_SEARCH;
  unsigned i=ui_bottom_start(u);
  if(u->screen==0){if(y<38||y>=182)return -1;i+=(unsigned)((y-38)/36)*2+(x>=160);}
@@ -95,7 +96,7 @@ void ui_draw_top(const MangaUI *u,void *fb,unsigned width){
   return;
  }
  json_t *m=json_array_get(json_object_get(u->catalog,"items"),u->title_index);
- text(s,12,46,375,u->screen==2?"Title details":"Choose a page",2,t->ink);
+ text(s,12,46,375,u->screen==2?"Title details":"Reading chapter",2,t->ink);
  rect(s,12,80,100,142,t->panel);cover(s,t,u,u->title_index,15,83,94,136);
  wrap(s,124,80,262,str(m,"name"),2,t->ink,3);
  if(u->screen==2){const char *summary=str(u->chapters,"summary");char b[60];snprintf(b,sizeof b,"%u chapters available",nrows(u));text(s,124,151,262,b,1,t->accent);wrap(s,124,173,262,*summary?summary:str(row(u,u->selected),"name"),0,t->muted,3);}
@@ -105,12 +106,12 @@ void ui_draw_bottom(const MangaUI *u,void *fb){
  if(!fb)return;Surface s={fb,320,240,2,1};const Theme *t=active(u);rect(s,0,0,320,240,t->bg);
  if(u->confirm){header(s,t,"SETTINGS");text(s,12,54,296,"Content settings",2,t->ink);wrap(s,12,90,296,"Enable age-restricted sources only if you meet the site's age requirements.",1,t->muted,4);pill(s,t,12,176,144,35,"A  Confirm",true);pill(s,t,164,176,144,35,"B  Cancel",false);return;}
  if(u->screen==4){
-  rect(s,0,0,320,39,t->panel);char b[96];snprintf(b,sizeof b,"Page %u / %zu   %u%%   %s",u->reader_page+1,json_array_size(json_object_get(u->pages,"items")),u->view->zoom,u->gpu?"GPU":"CPU");text(s,8,2,304,b,1,t->ink);snprintf(b,sizeof b,"%s  |  %s  |  %s",u->rtl?"RTL":"LTR",u->wide?"800px":"400px",u->view->fit_width?"Fit width":"Fit page");text(s,8,20,304,b,0,t->muted);
+  rect(s,0,0,320,39,t->panel);char b[96];snprintf(b,sizeof b,"Page %u / %zu   %u%%   %s",u->reader_page+1,json_array_size(json_object_get(u->pages,"items")),u->view->zoom,u->gpu?"GPU":"CPU");text(s,8,2,304,b,1,t->ink);snprintf(b,sizeof b,"%s | %s | %s",u->rtl?"RTL":"LTR",u->wide?"800px":"400px",u->strip?"Fit width":u->view->fit_width?"Fit width":"Fit page");text(s,8,20,190,b,0,t->muted);pill(s,t,205,20,111,19,u->strip?"Strip  /  Page":"Page  /  Strip",u->strip);
   if(u->image)manga_view_preview(u->image,u->view,fb,u->wide?800:400);
   pill(s,t,4,181,150,29,"B  Back",false);pill(s,t,164,181,152,29,"SELECT  Sources",true);
-  text(s,6,214,308,"L/R pages  X/Y zoom  A rotate  ZL fit  ZR direction",0,t->muted);if(*u->message){rect(s,0,228,320,12,t->panel);text(s,5,225,310,u->message,0,t->accent);}return;
+  text(s,6,214,308,u->strip?"Up/Down scroll  L/R pages  L+R mode":"L/R pages  X/Y zoom  A rotate  ZL fit",0,t->muted);if(*u->message){rect(s,0,228,320,12,t->panel);text(s,5,225,310,u->message,0,t->accent);}return;
  }
- rect(s,0,0,320,32,t->panel);text(s,8,5,222,u->screen==0?"Web sources":u->screen==1?"Browse":u->screen==2?"Chapters":"Pages",2,t->ink);
+ rect(s,0,0,320,32,t->panel);text(s,8,5,222,u->screen==0?"Web sources":u->screen==1?"Browse":"Chapters",2,t->ink);
  char b[64];snprintf(b,sizeof b,"%u / %u",nrows(u)?u->selected+1:0,nrows(u));text(s,244,10,70,b,0,t->muted);
  unsigned start=ui_bottom_start(u);
  if(u->screen==0){
@@ -119,7 +120,7 @@ void ui_draw_bottom(const MangaUI *u,void *fb){
   pill(s,t,5,209,150,26,u->adult?"Y  Age settings: on":"Y  Age settings",false);pill(s,t,164,209,151,26,"A  Open source",true);
  }else{
   if(u->screen==1){pill(s,t,5,34,106,25,!strcmp(u->mode,"latest")?t->latest:t->section,false);pill(s,t,117,34,198,25,*u->query?u->query:"X  Search titles",false);}
-  else text(s,8,39,302,u->screen==2?"Select chapter":"Select page to read",1,t->muted);
+  else {text(s,8,39,170,"Open chapter",1,t->muted);pill(s,t,180,34,136,25,u->strip?"X  Strip mode":"X  Page mode",u->strip);}
   for(unsigned k=0;k<4&&start+k<nrows(u);k++){unsigned i=start+k;int y=62+k*31;bool sel=i==u->selected;rect(s,5,y,310,28,sel?t->raised:t->panel);if(sel)rect(s,5,y,3,28,t->accent);
    const char *credit=str(row(u,i),"credit");if(*credit){text(s,12,y,296,str(row(u,i),"name"),1,t->ink);text(s,12,y+13,296,credit,0,t->muted);}else wrap(s,12,y,296,str(row(u,i),"name"),0,t->ink,2);
   }

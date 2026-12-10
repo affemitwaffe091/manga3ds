@@ -277,10 +277,13 @@ neutral graphical cards without thumbnail downloads.
 Controls:
 - D-pad or touch: browse/select a source or item; A or a row tap opens it.
 - SELECT (or the Sources touch button): return to the source picker from
-  catalogue, chapters, page selection, or the reader.
+  catalogue, chapters or the reader.
 - X: catalogue search using the Nintendo keyboard, or reload sources in
   the picker; Y: switch popular/latest, or content settings in the picker.
-- L/R: catalogue pages, chapter/page list jumps, or reader page turns.
+- L/R: catalogue pages, chapter list jumps, or reader page turns.
+- X on chapters: switch Page/Strip; select a chapter to open directly.
+- Strip reader: Up/Down or Circle Pad scroll across consecutive pages.
+  Tap the reader mode button or press L+R together to switch modes.
 - Reader: X/Y zoom, A rotate, ZL fit, ZR direction. 800px is automatic on
   supported hardware; the manual display toggle has been removed.
 - Toonily catalogue: ZL or the NSFW touch control toggles its separate

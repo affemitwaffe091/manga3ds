@@ -97,3 +97,33 @@ void manga_view_touch(const MangaImage *im,MangaView *v,unsigned top_width,int x
  v->pan_y=(int)((uint64_t)y*l.h/p.h)-120;
  manga_view_layout(im,v,top_width,240,1,&l);
 }
+
+
+unsigned manga_strip_span(const MangaImage *im,unsigned w){
+ if(!im||!im->rgb||!im->w||!im->h||(w!=400&&w!=800))return 0;
+ unsigned h=(unsigned)((uint64_t)400*im->h/im->w);
+ return h<240?240:h;
+}
+int manga_strip_layout(const MangaImage *im,unsigned w,int y,MangaLayout *out){
+ unsigned span=manga_strip_span(im,w);if(!span||!out)return -1;
+ unsigned h=(unsigned)((uint64_t)400*im->h/im->w);if(!h)h=1;
+ *out=(MangaLayout){0,y+(int)(span-h)/2,w,h,im->w,im->h};return 0;
+}
+static void strip_blit(const MangaImage *im,const MangaLayout *l,uint8_t *dst,unsigned w){
+ unsigned sx[800],sy[240];
+ int y0=l->y<0?0:l->y,y1=l->y+(int)l->h;if(y1>240)y1=240;
+ if(y0>=y1)return;
+ for(unsigned x=0;x<w;x++)sx[x]=(uint64_t)x*im->w/l->w;
+ for(int y=y0;y<y1;y++)sy[y]=(uint64_t)(y-l->y)*im->h/l->h;
+ for(unsigned x=0;x<w;x++)for(int y=y0;y<y1;y++){
+  const uint8_t *p=im->rgb+3*((size_t)sy[y]*im->w+sx[x]);
+  uint8_t *q=dst+3*((size_t)x*240+239-y);q[0]=p[2];q[1]=p[1];q[2]=p[0];
+ }
+}
+int manga_strip_render(const MangaImage *im,const MangaImage *next,unsigned offset,uint8_t *dst,unsigned w){
+ MangaLayout a,b;unsigned span=manga_strip_span(im,w);
+ if(!dst||!span||offset>=span||manga_strip_layout(im,w,-(int)offset,&a))return -1;
+ memset(dst,0,(size_t)w*240*3);strip_blit(im,&a,dst,w);
+ if(span-offset<240&&!manga_strip_layout(next,w,(int)(span-offset),&b))strip_blit(next,&b,dst,w);
+ return 0;
+}

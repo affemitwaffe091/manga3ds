@@ -46,5 +46,24 @@ int main(void){
  uint16_t *fb=calloc(320*240+2,sizeof(*fb));assert(fb);fb[0]=0x1234;fb[320*240+1]=0x4321;
  for(unsigned r=0;r<4;r++){v.rotate=r;v.zoom=800;v.fit_width=1;manga_view_preview(&im,&v,fb+1,800);manga_view_touch(&im,&v,800,0,175);}
  assert(fb[0]==0x1234&&fb[320*240+1]==0x4321);
+ /* Two colored pages cross the screen without a page-turn gap. */
+ uint8_t red[]={255,0,0},blue[]={0,0,255},square[3*2*2];
+ memset(square,255,sizeof square);
+ MangaImage a={red,1,1},b={blue,1,1},shortPage={square,2,1};
+ uint8_t *strip=malloc(800*240*3+2);assert(strip);
+ for(unsigned w=400;w<=800;w+=400){
+  assert(manga_strip_span(&a,w)==400);
+  assert(!manga_strip_render(&a,&b,280,strip,w));
+  for(unsigned x=0;x<w;x++){
+   uint8_t *seam=strip+3*((size_t)x*240+239-119);
+   assert(seam[2]==255&&seam[0]==0);
+   seam-=3;assert(seam[0]==255&&seam[2]==0);
+  }
+  assert(manga_strip_span(&shortPage,w)==240);
+  MangaLayout shortLayout;assert(!manga_strip_layout(&shortPage,w,0,&shortLayout));
+  assert(shortLayout.y==20&&shortLayout.h==200);
+  assert(manga_strip_render(&a,&b,400,strip,w));
+ }
+ free(strip);
  free(fb);free(im.rgb);puts("Viewport fit, rotation, wide geometry, touch and framebuffer bounds PASS");
 }
