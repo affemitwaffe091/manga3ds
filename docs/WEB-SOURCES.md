@@ -234,3 +234,22 @@ browser challenge and MangaFire's token requirement were confirmed on
 DroidDeck. MangaDot and Comix remain partial because their reader
 delivery requires signed requests and a supported native signing
 workflow could not be verified.
+
+## HOME Menu shutdown regression (2026-12-10)
+
+The reader now checks APT close state before starting additional work,
+restoring keyboard framebuffers, rendering, swapping buffers or waiting
+for VBlank. GPU shutdown deletes the render target before releasing its
+textures; it no longer calls C3D_FrameSync during shutdown, since Citro3D
+VBlank callbacks may already be disabled following HOME suspension.
+This follows the previously verified Ani3DS shutdown fix (1bc56ce).
+
+Physical New 3DS tests: HOME -> Close from the source menu, START from
+an open catalogue, and HOME -> Close while the GPU reader displayed the
+MangaDex official test page with the 800-pixel display enabled all
+completed successfully. The APT close tests logged `APT requested close`
+and `Clean exit`. A temporary local adapter selected the official test
+manga/chapter; it was removed afterwards. The bundled adapter and all
+reader scaling code remain unchanged. The viewport and prefilter host
+regression tests also passed. Closing during an in-flight network request
+was not specifically verified in this run.

@@ -222,11 +222,12 @@ static void draw_menu(void){
  char safe[100];safe_text(safe,sizeof safe,message);if(*safe){if(screen==READING)printf("\x1b[28;0H%.39s",safe);else printf("\n%s\n",safe);}
 }
 static void draw_top(void){
+ if(aptShouldClose())return;
  u16 a,b;u8 *fb=gfxGetFramebuffer(GFX_TOP,GFX_LEFT,&a,&b);if(!fb)return;
  unsigned width=a==240?b:a,height=a==240?a:b;
  if(screen==READING&&current.rgb){
   gpuActive=reader_gpu_draw(&current,&view,width,fb)==0;
-  if(!gpuActive)manga_view_render(&current,&view,fb,width,height,1);
+  if(!gpuActive&&!aptShouldClose())manga_view_render(&current,&view,fb,width,height,1);
  }
  else memset(fb,0,(size_t)width*height*3);
 }
@@ -267,6 +268,7 @@ static bool keyboard_capture_prepare(void){
  return true;
 }
 static bool keyboard(char *buf,size_t cap){
+ if(aptShouldClose())return false;
  SwkbdState k;char tmp[160]={0};swkbdInit(&k,SWKBD_TYPE_NORMAL,2,(int)cap-1);swkbdSetInitialText(&k,buf);
  if(!keyboard_capture_prepare()){
   gfxSetDoubleBuffering(GFX_TOP,true);note("Keyboard capture unavailable");logline("Keyboard capture rejected");return false;
@@ -274,6 +276,7 @@ static bool keyboard(char *buf,size_t cap){
  keyboard_capture_active=true;
  SwkbdButton result=swkbdInputText(&k,tmp,sizeof tmp);
  keyboard_capture_active=false;
+ if(aptShouldClose())return false;
  gfxSetDoubleBuffering(GFX_TOP,true);dirty=true;
  logline("Nintendo keyboard returned");
  if(result!=SWKBD_BUTTON_CONFIRM)return false;
@@ -410,14 +413,20 @@ int main(void){
  else note("Source files unavailable");
  logline(thread?"Network ready":"Setup failed");
  while(aptMainLoop()){
-  hidScanInput();u32 down=hidKeysDown(),held=hidKeysHeld();if(down&KEY_START)break;
-  if(thread){complete();input(down,held);maybe_prefetch();}
-  if(dirty){draw_top();draw_menu();gfxFlushBuffers();gfxScreenSwapBuffers(GFX_TOP,false);dirty=false;}
-  gspWaitForVBlank();
+  hidScanInput();u32 down=hidKeysDown(),held=hidKeysHeld();if((down&KEY_START)||aptShouldClose())break;
+  if(thread){complete();input(down,held);}
+  if(aptShouldClose())break;
+  if(thread)maybe_prefetch();
+  if(dirty){
+   draw_top();if(aptShouldClose())break;
+   draw_menu();gfxFlushBuffers();gfxScreenSwapBuffers(GFX_TOP,false);dirty=false;
+  }
+  if(!aptShouldClose())gspWaitForVBlank();
  }
+ if(aptShouldClose())logline("APT requested close");
  if(thread){atomic_store(&w.cancel,true);atomic_store(&w.stop,true);threadJoin(thread,UINT64_MAX);threadFree(thread);}
  reader_gpu_close();clear_prefetch();manga_image_free(&current);manga_image_free(&w.image);
  json_decref(webSources);json_decref(w.result);json_decref(w.meta);json_decref(catalog);json_decref(chapters);json_decref(pages);
  if(net)net_exit();if(soc)socExit();free(sock);if(rom)romfsExit();
- logline("Clean exit");gfxExit();return 0;
+ gfxExit();logline("Clean exit");return 0;
 }

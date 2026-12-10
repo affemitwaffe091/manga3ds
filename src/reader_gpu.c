@@ -23,14 +23,21 @@ static unsigned pow2(unsigned n){unsigned p=8;while(p<n)p*=2;return p;}
 static unsigned morton(unsigned x,unsigned y){
  return (x&1)|((y&1)<<1)|((x&2)<<1)|((y&2)<<2)|((x&4)<<2)|((y&4)<<3);
 }
-void reader_gpu_reset(void){
- if(initialized)C3D_FrameSync();
+static void release_tiles(void){
  for(unsigned i=0;i<count;i++)C3D_TexDelete(&tiles[i].tex);
  count=0;attempted=false;filter_x=filter_y=texture_w=texture_h=0;if(!target)target_width=0;
 }
+void reader_gpu_reset(void){
+ if(aptShouldClose())return;
+ if(initialized)C3D_FrameSync();
+ release_tiles();
+}
 void reader_gpu_close(void){
- reader_gpu_reset();
+ /* HOME suspension drains the queue and disables Citro3D's VBlank
+  * callbacks. Target deletion works in that state and keeps the queued
+  * draw's textures live until the target is released. */
  if(target){C3D_RenderTargetDelete(target);target=NULL;target_width=0;}
+ release_tiles();
  if(initialized){C2D_Fini();C3D_Fini();initialized=false;}
 }
 static bool ensure(unsigned width){
@@ -75,7 +82,7 @@ static bool upload(const MangaImage *im){
 fail:reader_gpu_reset();attempted=true;return false;
 }
 int reader_gpu_draw(const MangaImage *im,MangaView *v,unsigned width,uint8_t *fb){
- if(!im||!im->rgb||!fb||!ensure(width))return -1;
+ if(aptShouldClose()||!im||!im->rgb||!fb||!ensure(width))return -1;
  MangaLayout l;if(manga_view_layout(im,v,width,240,1,&l))return -1;
  unsigned fx,fy;reader_scale_factors(im,&l,v->rotate,&fx,&fy);
  if(fx!=filter_x||fy!=filter_y){
@@ -87,7 +94,7 @@ int reader_gpu_draw(const MangaImage *im,MangaView *v,unsigned width,uint8_t *fb
   if(!loaded){filter_x=fx;filter_y=fy;return -1;}
   char info[100];snprintf(info,sizeof info,"prefilter %ux%u -> %ux%u",fx,fy,texture_w,texture_h);gpu_log(info);
  }
- if(!count)return -1;
+ if(aptShouldClose()||!count)return -1;
  if(!C3D_FrameBegin(C3D_FRAME_SYNCDRAW)){gpu_log("frame begin failed");return -1;}
  C2D_TargetClear(target,0);C3D_FrameDrawOn(target);
  C2D_SceneSize(240,width,true);C2D_ViewReset();
