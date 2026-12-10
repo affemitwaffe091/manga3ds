@@ -15,21 +15,25 @@ globalThis.__tsuyoushi={create(host,meta){
   const size=20;
   const j=await get("/collections/manga/documents/search",{
    q:mode==="search"&&q?q:"*",query_by:"title,otherNames",
-   filter_by:"isAdult:=false && mbContentRating:=Safe && hidden:=false",
+   filter_by:"isAdult:=false && mbContentRating:=Safe && hidden:=false && medium:=Comic",
    sort_by:mode==="search"?"_text_match:desc,views:desc":mode==="latest"?"dateAdded:desc":"views:desc",
    per_page:size,page:p
   });
   if(!Array.isArray(j.hits))throw Error("Unexpected search response");
-  return {mangas:j.hits.map(x=>x.document).filter(x=>x&&!x.isAdult&&!x.hidden&&x.mbContentRating==="Safe"&&x.chapterCount>0).map(x=>({title:x.title,url:ident(x.id)})),hasNextPage:p*size<j.found};
+  return {mangas:j.hits.map(x=>x.document).filter(x=>x&&!x.isAdult&&!x.hidden&&x.mbContentRating==="Safe"&&x.medium==="Comic"&&x.chapterCount>0).map(x=>({title:x.title,url:ident(x.id)})),hasNextPage:p*size<j.found};
  }
  async function chapters(m){
   const id=ident(m.url),d=await get("/api/manga/page",{id}),info=d.mangaPage;
-  if(!info||info.isAdult)throw Error("Source unavailable or adult-rated");
+  if(!info||info.id!==id||info.isAdult||info.medium!=="Comic")throw Error("Safe comic unavailable");
   const groups=new Map((info.scanlators||[]).map(x=>[x.id,x.name]));
   const j=await get("/api/manga/allChapters",{mangaId:id});
   if(!Array.isArray(j.chapters))throw Error("Unexpected chapter response");
   const locked=new Set((info.lockedChapters||[]).map(x=>x.id));
-  return {chapters:j.chapters.filter(x=>x.pageCount>0&&!locked.has(x.id)).slice(0,1000).map(x=>({name:x.title||("Chapter "+x.number),url:id+"/"+ident(x.id),credit:groups.get(x.scanlationMangaId)||""}))};
+  const available=j.chapters.filter(x=>x.pageCount>0&&!locked.has(x.id));
+  const chapters=available.slice(0,1000).map(x=>({
+   name:x.title||("Chapter "+x.number),url:id+"/"+ident(x.id),credit:groups.get(x.scanlationMangaId)||""
+  }));
+  return {chapters,more:chapters.length<available.length};
  }
  async function pages(ch){
   const [m,c]=ch.url.split("/");

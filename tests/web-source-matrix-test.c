@@ -47,13 +47,13 @@ static int find(json_t *j, const char *url) {
     return -1;
 }
 
-static int image(Runtime *r, const char *id, char err[256]) {
+static int image(Runtime *r, const char *id, unsigned page, char err[256]) {
     unsigned char *bytes = NULL;
     size_t len = 0;
     MangaImage decoded = {0};
     char detail[128] = {0};
     uint64_t start = net_now();
-    if (runtime_image(r, 0, &bytes, &len, err)) return 1;
+    if (runtime_image(r, page, &bytes, &len, err)) return 1;
     uint64_t fetched = net_now();
     int rc = manga_image_decode(bytes, len, manga_image_limit(true), &decoded, detail);
     free(bytes);
@@ -86,6 +86,7 @@ int main(int argc, char **argv) {
     const char *id = argv[1];
     bool fixture = argc == 3 && !strcmp(argv[2], "--fixture") && (!strcmp(id, "nhentai") || !strcmp(id, "toonily"));
     bool toonily = !strcmp(id, "toonily");
+    bool atsu = !strcmp(id, "atsu");
     if (argc == 3 && !fixture) { net_exit(); return 2; }
     const char *sd = fixture ? "build/web-source-fixture" : "build/no-web-sources";
     char err[256] = {0}, *code = NULL, *meta = NULL;
@@ -149,10 +150,6 @@ int main(int argc, char **argv) {
         printf("%s %s: %zu (%llums)\n", id, modes[i], count(j), (unsigned long long)(net_now() - start));
         if (i < 2) { json_decref(j); j = NULL; }
     }
-    if (!strcmp(id, "atsu")) {
-        rc = 0;
-        goto done;
-    }
     if (!strcmp(id, "comix")) {
         json_decref(j);
         start = net_now();
@@ -162,7 +159,8 @@ int main(int argc, char **argv) {
         rc = 0;
         goto done;
     }
-    int ix = find(j, toonily ? "/serie/a-dream-escape-82a3f797/" : fixture ? "21" : "27091");
+    int ix = find(j, toonily ? "/serie/a-dream-escape-82a3f797/" :
+                      atsu ? "myvaR" : fixture ? "21" : "27091");
     json_decref(j);
     j = NULL;
     if (ix < 0) { snprintf(err, sizeof err, "Test title missing"); goto done; }
@@ -170,7 +168,7 @@ int main(int argc, char **argv) {
     j = list(r, false, ix, err);
     if (!j || !count(j)) goto done;
     printf("%s chapters: %zu (%llums)\n", id, count(j), (unsigned long long)(net_now() - start));
-    if (!toonily && !fixture && (count(j) <= 30 || json_is_true(json_object_get(j, "more")))) {
+    if (!toonily && !atsu && !fixture && (count(j) <= 30 || json_is_true(json_object_get(j, "more")))) {
         snprintf(err, sizeof err, "Full chapter list unavailable");
         goto done;
     }
@@ -180,7 +178,7 @@ int main(int argc, char **argv) {
     if (chapter_index < 0) goto done;
     start = net_now();
     j = list(r, true, chapter_index, err);
-    if (!fixture && !toonily) {
+    if (!fixture && !toonily && !atsu) {
         if (j || !strstr(err, "Signed reader delivery unsupported")) goto done;
         printf("mangadot signed delivery rejected (%llums)\n", (unsigned long long)(net_now() - start));
         rc = 0;
@@ -189,9 +187,12 @@ int main(int argc, char **argv) {
     if (!j || !count(j) || (fixture && count(j) != 2)) goto done;
     printf("%s %s: %zu page URLs (%llums)\n", id, fixture ? "synthetic" : "public metadata",
            count(j), (unsigned long long)(net_now() - start));
-    if (fixture && image(r, id, err)) goto done;
-    if (toonily) {
-        if (fixture) puts("toonily cancelled request stayed cancelled after retry");
+    if (fixture && image(r, id, 0, err)) goto done;
+    if (toonily || atsu) {
+        if (fixture) {
+            if (image(r, id, 1, err)) goto done;
+            puts("toonily chapter origin, no-referrer override, and cancellation retry verified");
+        }
         rc = 0;
         goto done;
     }

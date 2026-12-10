@@ -56,7 +56,7 @@
     "lang": "en",
     "enabled": true,
     "status": "partial",
-    "detail": "Public HTML, local search; reader verification pending",
+    "detail": "Public reader; live image decoding pending",
     "adult": true
   },
   {

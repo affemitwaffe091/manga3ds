@@ -5,7 +5,7 @@ __nativeFetch = (url, method, headers) => {
   const request = new URL(url);
   if (request.origin === "https://toonily.com" || request.origin === "https://data.tnlycdn.com") {
     if (method !== "GET") throw Error("Unexpected Toonily fixture request method");
-    return toonilyFixture(request);
+    return toonilyFixture(request, headers);
   }
   if (method !== "GET" || !headers["User-Agent"]?.startsWith("Manga3DS/")) {
     throw Error("Unexpected request method or user agent");
@@ -40,14 +40,18 @@ __nativeFetch = (url, method, headers) => {
 };
 
 let toonilyHomeRequests = 0;
-function toonilyFixture(request) {
+function toonilyFixture(request, headers) {
   if (request.pathname === "/" && ++toonilyHomeRequests > 1) {
     throw Error("Cancelled Toonily request resumed");
   }
   const title = "/serie/a-dream-escape-82a3f797/";
   const chapter = title + "chapter-1/";
   if (request.origin === "https://data.tnlycdn.com") {
-    if (request.pathname !== "/fixture/1.png") throw Error("Unexpected Toonily fixture image");
+    if (request.pathname === "/fixture/1.png") {
+      if (headers.Referer !== "https://toonily.com/") throw Error("Missing Toonily chapter origin");
+    } else if (request.pathname === "/fixture/2.png") {
+      if ("Referer" in headers) throw Error("Toonily no-referrer policy ignored");
+    } else throw Error("Unexpected Toonily fixture image");
     return { status: 200, url: request.href, headers: {}, body: fixtureImage };
   }
 
@@ -61,8 +65,8 @@ function toonilyFixture(request) {
   } else if (request.pathname === chapter) {
     body = '<div class="reading-content">' +
            '<div class="page-break"><img class="wp-manga-chapter-img" src="https://data.tnlycdn.com/fixture/1.png"></div>' +
-           '<div class="page-break"><img class="wp-manga-chapter-img" src="https://data.tnlycdn.com/fixture/2.png"></div></div>';
+           '<div class="page-break"><img class="wp-manga-chapter-img" src="https://data.tnlycdn.com/fixture/2.png" referrerpolicy="no-referrer"></div></div>';
   } else throw Error("Unexpected Toonily fixture request");
-  return { status: 200, url: request.href, headers: { "content-type": "text/html" },
+  return { status: 200, url: request.href, headers: { "content-type": "text/html", "referrer-policy": "strict-origin-when-cross-origin" },
            body: new TextEncoder().encode(body) };
 }

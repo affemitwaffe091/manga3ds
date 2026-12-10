@@ -75,6 +75,14 @@ build/manga3ds.smdh: 3ds/icon.png
 build/manga3ds.cia: $(patsubst web-sources/%,build/reader-romfs/web-sources/%,$(wildcard web-sources/*.js web-sources/*.json)) build/manga3ds-reader.elf build/manga3ds.smdh build/manga3ds-hw.bnr build/reader-romfs/ca-bundle 3ds/manga3ds-hw.rsf
 	cd build && $(MAKEROM) -f cia -elf manga3ds-reader.elf -rsf ../3ds/manga3ds-hw.rsf -icon manga3ds.smdh -banner manga3ds-hw.bnr -o manga3ds.cia
 
+ARM_LINUX_CC ?= arm-linux-gnueabi-gcc
+QEMU_ARM ?= qemu-arm
+.PHONY: arm-js-test
+arm-js-test: build/js-arm-test
+	$(QEMU_ARM) -cpu arm1176 $<
+build/js-arm-test: tests/js-arm-test.c $(QJS_SRC) build/embedded.h | check-engine
+	$(ARM_LINUX_CC) $(COMMON) -march=armv6k -mtune=arm1176jzf-s -static -o $@ $(filter %.c,$^) -lm -pthread
+
 .PHONY: url-test
 url-test: build/url-test
 	build/url-test

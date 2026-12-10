@@ -23,5 +23,17 @@ int main(void){
  E("new URL('https://www.darklegacycomics.com/specials/3').href");
  E("new URL('../comics/1.jpg','https://www.darklegacycomics.com/specials/3').href");
  E("mangaLoad('<div class=archive><img src=hello></div>')('.archive img').attr('src')");
+ // The ARM test checks the serializer independently of libcurl, which
+ // is covered by url-test when invoked through the production runtime.
+ E("globalThis.__nativeURL=()=>{throw Error('unexpected native URL call')}");
+ rc|=ev(c,nativeurl,nativeurl_len,"native URL shim");
+ static const char query[]=
+  "const p=new URLSearchParams();"
+  "p.append('contentRating[]','safe');p.append('availableTranslatedLanguage[]','en');"
+  "p.append('order[followedCount]','desc');p.append('title','A + & Gr\\u00fc\\u00dfe \\u65e5');"
+  "const expected='contentRating%5B%5D=safe&availableTranslatedLanguage%5B%5D=en&order%5BfollowedCount%5D=desc&title=A+%2B+%26+Gr%C3%BC%C3%9Fe+%E6%97%A5';"
+  "for(let i=0;i<100;i++)if(p.toString()!==expected)throw Error('incorrect query');"
+  "'100 MangaDex query serializations passed';";
+ rc|=ev(c,query,sizeof query-1,"ARM form encoding");
  JS_FreeContext(c);JS_FreeRuntime(r);return rc;
 }

@@ -12,7 +12,7 @@ converter remain in the development repository and its history.
 | MangaDot | Catalogue, search, and complete English user-upload lists | Signed reader delivery |
 | Comix | Homepage catalogue, local search, and title details | Site-wide search, chapter lists, and images use signed interfaces |
 | Mgeko | Diagnostic entry | Cloudflare challenge blocks ordinary requests from DroidDeck |
-| Toonily | Popular and latest catalogues, local search, and publicly rendered chapter and page metadata | Intermittent Cloudflare challenges and live image verification pending |
+| Toonily | Popular and latest catalogues, local search, and public chapter and page metadata. CDN requests carry the chapter origin where its referrer policy permits it | Intermittent Cloudflare challenges. Real artwork decoding and on-console retest pending |
 | MangaFire | Diagnostic entry | Client-rendered site and token-protected data API |
 | NHentai | Documented v2 adapter for popular, latest, search, galleries, and page URLs | Live search verified. Gallery and image operations verified with synthetic data |
 
@@ -62,8 +62,9 @@ handles pages.
   on a challenge or access error. Search filters the latest catalogue
   locally. The deployed robots policy excludes automated use of the search
   and WordPress REST routes. The REST index showed standard WordPress
-  namespaces and no manga-specific routes. The adapter sends no session or
-  maturity cookies. See [Toonily's terms](https://toonily.com/terms/),
+  namespaces and no manga-specific routes. Requests for public page images
+  carry the chapter origin under its declared referrer policy. The adapter
+  sends no session or maturity cookies. See [Toonily's terms](https://toonily.com/terms/),
   [robots.txt](https://toonily.com/robots.txt), and
   [HakuNeko's Madara-based Toonily reference](https://github.com/manga-download/hakuneko/blob/master/src/web/mjs/connectors/Toonily.mjs).
 - **NHentai.** The homepage returned a Cloudflare 403. The site's public v2
@@ -106,13 +107,15 @@ scripts/test-web-sources.sh --fixture
 scripts/test-web-sources.sh --live
 scripts/test-web-sources.sh --live toonily mangadot
 make test net-test url-test viewport-test reader-scale-test aot-reuse-test
+make arm-js-test
 make reader
 ```
 
 The fixture run uses the production QuickJS runtime and native image decoder.
 It covers both newly added adapters, two ordered page URLs and a 1×1 synthetic
 PNG per adapter, NHentai's rate-limit cooldown, and cancellation of a paced
-Toonily request followed by a retry. The loader test covers default 18+
+Toonily request followed by a retry. The Toonily fixture checks both the CDN
+referrer and a page that opts out of sending it. The loader test covers default 18+
 locking, fixed source slots, manifest and script overrides, disabled or
 invalid entries, bundled fallback, and blocked source handling. Host dependencies can be
 supplied with `HOST_JANSSON_CFLAGS`, `HOST_JANSSON_LIBS`,
@@ -153,3 +156,30 @@ The source matrix, fixture checks, and reader regressions passed on DroidDeck.
 The linked reader executable contained the QuickJS web runtime and lacked
 the registry, APK converter, and legacy fixture entry points. This build
 was verified locally for the branch and left uninstalled.
+
+### Console follow-up, December 10, 2026
+
+The installed December 10 combined build logged catalog operations that
+timed out at 45 seconds in the JavaScript URL query serializer, before the
+first HTTP request. The web build now uses the runtime's built-in UTF-8
+percent encoder and applies a batch of query mutations when the URL is read.
+The ARM11-emulated test checks 100 repetitions of the MangaDex form query.
+The normal runtime test covers the exact URL, multiple keys, duplicate
+values, non-ASCII text, and query deletion.
+
+The console also logged 403 responses after successfully loading the
+Toonily chapter list and page metadata. On DroidDeck, using HTTP/1.1 and
+TLS 1.2, a HEAD request to the listed JPEG returned 403 without the chapter
+origin and 200 with it. The public chapter response declared
+`strict-origin-when-cross-origin`. The adapter now carries that origin
+on the image request where the policy allows it. The live probe transferred
+headers. The synthetic runtime test fetched and decoded both images.
+
+The latest DroidDeck suite decoded the official MangaDex test page at
+960×1378, fetched 12 Atsumaru chapters and 37 page URLs for the sample
+title, and confirmed the 275-row MangaDot list. Atsumaru's catalogue now
+filters to safe comics and its chapter screen reports truncated lists.
+The source matrix also confirmed that Mgeko still presents a Cloudflare
+challenge, MangaFire's catalogue expects a site token, and Comix and
+MangaDot still lack verified signed reader access. The web-only CIA was
+built locally. On-console retesting of this version remains pending.

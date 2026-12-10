@@ -6,16 +6,22 @@ globalThis.__tsuyoushi = { create(host, meta) {
   const seriesPath = /^\/serie\/[a-z0-9-]+\/$/;
   const chapterPath = /^\/serie\/[a-z0-9-]+\/chapter-[a-z0-9-]+\/$/;
   const imageOrigins = new Set([base, "https://data.tnlycdn.com"]);
+  const crossOriginReferrerPolicies = new Set([
+    "strict-origin-when-cross-origin", "origin-when-cross-origin", "strict-origin", "origin",
+    "no-referrer-when-downgrade", "unsafe-url",
+  ]);
   const decoder = new TextDecoder();
   let nextRequest = 0;
   let latest;
 
-  async function fetch(url, accept) {
+  async function fetch(url, accept, referer) {
     const wait = nextRequest - Date.now();
     if (wait > 15000) throw Error("Toonily rate limit; try again later");
     if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
     nextRequest = Date.now() + 450;
-    const r = await host.fetch(url, { method: "GET", headers: { Accept: accept } });
+    const headers = { Accept: accept };
+    if (referer) headers.Referer = referer;
+    const r = await host.fetch(url, { method: "GET", headers });
     if (r.headers["cf-mitigated"] === "challenge") throw Error("Toonily browser challenge");
     if (r.status === 429) {
       const header = r.headers["retry-after"];
@@ -24,7 +30,10 @@ globalThis.__tsuyoushi = { create(host, meta) {
       nextRequest = Date.now() + (delay > 0 ? delay : 60000);
       throw Error("Toonily rate limit; try again later");
     }
-    if (r.status !== 200) throw Error("Toonily HTTP " + r.status);
+    if (r.status !== 200) {
+      const area = accept === "image/*" ? "image server" : "website";
+      throw Error("Toonily " + area + " HTTP " + r.status);
+    }
     return r;
   }
 
@@ -34,7 +43,10 @@ globalThis.__tsuyoushi = { create(host, meta) {
         !/^text\/html\b/i.test(r.headers["content-type"] || "")) {
       throw Error("Unexpected Toonily response");
     }
-    return host.load(decoder.decode(r.body));
+    const $ = host.load(decoder.decode(r.body));
+    const policy = $("meta[name=referrer]").last().attr("content") ||
+      r.headers["referrer-policy"] || "strict-origin-when-cross-origin";
+    return { $, policy, documentURL: new URL(r.url) };
   }
 
   function link(value, pattern) {
@@ -49,7 +61,7 @@ globalThis.__tsuyoushi = { create(host, meta) {
   async function catalogue(page, popular) {
     const path = (popular ? "/webtoons" : "") +
       (page === 1 ? "/" : "/page/" + page + "/") + (popular ? "?m_orderby=views" : "");
-    const $ = await html(path);
+    const { $ } = await html(path);
     const mangas = [];
     const seen = new Set();
     $(".page-item-detail .post-title a").each((_, node) => {
@@ -78,7 +90,7 @@ globalThis.__tsuyoushi = { create(host, meta) {
 
   async function chapters(manga) {
     if (!seriesPath.test(manga.url)) throw Error("Invalid Toonily title");
-    const $ = await html(manga.url);
+    const { $ } = await html(manga.url);
     const chapters = [];
     const seen = new Set();
     $(".listing-chapters_wrap .wp-manga-chapter a").each((_, node) => {
@@ -95,18 +107,24 @@ globalThis.__tsuyoushi = { create(host, meta) {
 
   async function pages(chapter) {
     if (!chapterPath.test(chapter.url)) throw Error("Invalid Toonily chapter");
-    const $ = await html(chapter.url);
+    const { $, policy, documentURL } = await html(chapter.url);
     const pages = [];
     $(".reading-content .page-break img.wp-manga-chapter-img").each((_, node) => {
       const img = $(node);
       const source = img.attr("data-src") || img.attr("src");
       if (!source) throw Error("Incomplete Toonily page data");
-      const url = new URL(source.trim(), base);
+      const url = new URL(source.trim(), documentURL);
       if (!imageOrigins.has(url.origin) || url.username || url.password ||
           !/\.(?:png|jpe?g|webp)$/i.test(url.pathname)) {
         throw Error("Unsupported Toonily image URL");
       }
-      pages.push({ imageUrl: url.href });
+      // Carry the actual chapter's origin when its referrer policy allows it.
+      // Keep the chapter path and any query parameters out of CDN requests.
+      const referrerPolicy = (img.attr("referrerpolicy") || policy).split(",").pop().trim().toLowerCase();
+      const referer = crossOriginReferrerPolicies.has(referrerPolicy) ||
+        (referrerPolicy === "same-origin" && url.origin === documentURL.origin) ?
+        documentURL.origin + "/" : undefined;
+      pages.push({ imageUrl: url.href, referer });
     });
     if (!pages.length || pages.length > 1000) throw Error("Public Toonily pages unavailable");
     return pages;
@@ -120,7 +138,7 @@ globalThis.__tsuyoushi = { create(host, meta) {
     fetchMangaUpdate: chapters,
     getPageList: pages,
     async getImage(page) {
-      const r = await fetch(page.imageUrl, "image/*");
+      const r = await fetch(page.imageUrl, "image/*", page.referer);
       if (!imageOrigins.has(new URL(r.url).origin)) throw Error("Unexpected Toonily image server");
       return { isSuccessful: true, code: r.status, bytes: () => r.body };
     },

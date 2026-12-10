@@ -77,7 +77,9 @@ static JSValue native_fetch(JSContext *c,JSValueConst th,int argc,JSValueConst *
   h[i].key=(char*)k;h[i].value=(char*)s;if(!k||!s)goto fail;
  }
  if(!JS_IsUndefined(argv[3])&&byteview(c,argv[3],&bodybuf,&body,&len))goto fail;
- trace(r,"fetch begin",len);if(net_request(&r->net,url,method,body,len,h,count,&response,err))goto fail;trace(r,"fetch response",response.len);
+ trace(r,"fetch begin",len);
+ if(net_request(&r->net,url,method,body,len,h,count,&response,err))goto fail;
+ trace(r,"fetch HTTP status",(size_t)response.status);trace(r,"fetch response",response.len);
  result=JS_NewObject(c);if(JS_IsException(result))goto done;
  JSValue headers=JS_NewObjectProto(c,JS_NULL),cookies=JS_NewArray(c);unsigned ci=0;
  if(JS_IsException(headers)||JS_IsException(cookies)){JS_FreeValue(c,headers);JS_FreeValue(c,cookies);JS_FreeValue(c,result);result=JS_EXCEPTION;goto done;}

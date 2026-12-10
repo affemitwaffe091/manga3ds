@@ -64,6 +64,9 @@ static void worker_main(void *arg){
   job->rc=-1;job->error[0]=0;job->result=NULL;
   char *json=NULL;uint64_t started=net_now();
   if(job->action==OPEN_WEB_SOURCE){
+   char source[80];
+   snprintf(source,sizeof source,"Opening web source %.40s",str(job->meta,"id"));
+   logline(source);
    runtime_close(r);r=NULL;
    char *code=NULL;
    size_t len=0;
