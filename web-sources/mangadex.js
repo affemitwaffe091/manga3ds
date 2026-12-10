@@ -29,18 +29,21 @@ globalThis.__tsuyoushi={create(host,meta){
   return {mangas:j.data.map(x=>({title:x.attributes.title[lang]||x.attributes.title.en||Object.values(x.attributes.title)[0]||"Untitled",url:uuid(x.id),cover:(()=>{const f=x.relationships?.find(r=>r.type==="cover_art")?.attributes?.fileName;return typeof f==="string"&&/^[a-zA-Z0-9._-]+$/.test(f)?"https://uploads.mangadex.org/covers/"+uuid(x.id)+"/"+f+".256.jpg":"";})()})),hasNextPage:offset+limit<Math.min(j.total,10000)};
  }
  async function chapters(manga){
-  let all=[],offset=0;
+  let all=[],offset=0,total=0;const seen=new Set();
   do{
    const j=await get("/manga/"+uuid(manga.url)+"/feed",[["translatedLanguage[]",lang],["limit",100],["offset",offset],["order[chapter]","desc"],["includes[]","scanlation_group"]]);
+   if(!Array.isArray(j.data)||!Number.isFinite(j.total)||j.total<0)throw Error("Invalid chapter feed");
+   total=j.total;
    for(const x of j.data){
-    const a=x.attributes;if(a.externalUrl||!a.pages)continue;
+    const a=x.attributes;if(!a||a.externalUrl||!a.pages||seen.has(x.id))continue;
+    seen.add(uuid(x.id));
     const groups=x.relationships.filter(y=>y.type==="scanlation_group").map(y=>y.attributes?.name||"Unknown group");
     const credit=groups.join(", ")||"Uploader (no group)";
     all.push({url:uuid(x.id),name:"Ch. "+(a.chapter??"?")+" "+(a.title||""),credit});
    }
    offset+=j.data.length;if(!j.data.length||offset>=j.total)break;
   }while(offset<1000);
-  return {chapters:all};
+  return {chapters:all,more:offset<total};
  }
  return {
   getPopularManga:p=>list(p,"popular",""),getLatestUpdates:p=>list(p,"latest",""),getFilterList:()=>[],

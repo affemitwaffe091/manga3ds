@@ -4,7 +4,8 @@ globalThis.__tsuyoushi = { create(host, meta) {
   if (base !== "https://comix.li") throw Error("Invalid Comix origin");
 
   const titlePath = /^\/title\/[a-zA-Z0-9_-]+$/;
-  let homeCache;
+  let homeCache,homeTime=0;
+  const cacheMs=60000;
 
   async function initialData(path) {
     const r = await host.fetch(base + path, { method: "GET", headers: { Accept: "text/html" } });
@@ -23,7 +24,7 @@ globalThis.__tsuyoushi = { create(host, meta) {
   }
 
   async function home() {
-    if (homeCache) return homeCache;
+    if (homeCache && Date.now()-homeTime<cacheMs) return homeCache;
     const { queries } = await initialData("/");
     if (!queries || typeof queries !== "object") throw Error("Invalid Comix catalogue");
     const rows = [];
@@ -42,21 +43,27 @@ globalThis.__tsuyoushi = { create(host, meta) {
         });
       }
     }
-    homeCache = rows;
+    homeCache = rows;homeTime=Date.now();
     return rows;
   }
 
   async function catalogue(page, mode, query) {
     if (page > 1) return { mangas: [], hasNextPage: false };
-    const seen = new Set();
+    const merged = new Map();
     const mangas = [];
     const lower = query.trim().toLowerCase();
     for (const row of await home()) {
-      if (seen.has(row.url)) continue;
+      const previous=merged.get(row.url);
+      if(previous){
+        previous.alternate=[...new Set([...previous.alternate,row.title,...row.alternate])];
+        previous.popular ||= row.popular;previous.latest ||= row.latest;
+        previous.cover ||= row.cover;
+      }else merged.set(row.url,{...row,alternate:[...row.alternate]});
+    }
+    for(const row of merged.values()){
       if (mode === "search") {
         if (![row.title, ...row.alternate].some(t => t.toLowerCase().includes(lower))) continue;
       } else if (!row[mode]) continue;
-      seen.add(row.url);
       mangas.push({ title: row.title, url: row.url, cover: row.cover });
     }
     return { mangas, hasNextPage: false };
@@ -71,10 +78,14 @@ globalThis.__tsuyoushi = { create(host, meta) {
     const status = typeof row.status === "string" ? row.status.replace(/_/g, " ") : "";
     const latest = /^\d+(?:\.\d+)?$/.test(String(row.latestChapter)) ? "Latest listed: " + row.latestChapter : "";
     const synopsis = typeof row.synopsis === "string" ? row.synopsis : "";
+    const names=values=>Array.isArray(values)?values.map(x=>typeof x==="string"?x:x?.name).filter(x=>typeof x==="string"&&x.trim()).slice(0,6).join(", "):"";
+    const authors=names(row.authors),genres=names(row.genres);
     return {
       chapters: [],
       summary: [
         [status, latest].filter(Boolean).join(" | "),
+        authors?"Authors: "+authors:"",
+        genres?"Genres: "+genres:"",
         synopsis.replace(/\s+/g, " ").trim(),
       ].filter(Boolean).join(". ") || manga.title,
       notice: "Chapter access uses Comix's signed API.",

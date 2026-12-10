@@ -199,3 +199,19 @@ presentation-cadence measurements, not external display measurements;
 frame pacing is not perfectly uniform. Horizontal/rotated performance
 has not been separately established. Viewport, scaling and UI regressions
 passed; normal START exit was confirmed.
+
+## Native AVIF (2026-12-10)
+
+The console build uses libavif 1.3.0 and dav1d 1.5.1, pinned to exact commits
+in scripts/bootstrap-avif.sh, compiled for ARMv6K without NEON or other
+unsupported assembly. The libavif 32-bit item-ID pointer type is corrected
+for devkitARM newlib. No external conversion service is involved. AVIF uses
+one decode thread, a single-image limit, bounded input and source dimensions,
+a 6-million-pixel source cap (3 million on the smaller reader profile), and
+the existing RGB output limits. Scaling happens before final RGB conversion.
+The host build without MANGA_AVIF continues testing JPEG/PNG/WebP.
+
+Dependency licenses are retained in docs/licenses. On physical New 3DS,
+Atsumaru decoded AVIF pages and uploaded them to the GPU tiled renderer;
+scrolling logged 60.1 FPS over 120 frames. Old 3DS, animation, unusual AVIF
+transforms, and all high-bit-depth/color-profile variants are not verified.

@@ -11,7 +11,7 @@ an actual HTML/CSS selector engine and deterministic, synthetic HTTP responses.
 The initial runtime probe has since progressed to a functional reader on New 3DS.
 
 ## Build
-Requires devkitPro/devkitARM, libctru, Citro2D/Citro3D, a native C compiler, Python 3, Node/npm.
+Requires devkitPro/devkitARM, libctru, Citro2D/Citro3D, a native C compiler, Python 3, Node/npm, CMake, Meson, Ninja and pkg-config.
 The DroidDeck checkout has an independent QuickJS checkout at deps/quickjs.
 For a new checkout:
     git clone https://github.com/quickjs-ng/quickjs.git deps/quickjs
@@ -23,7 +23,9 @@ The default build creates the web-source CIA at `build/manga3ds.cia`.
 The Makefile also requires makerom, bannertool and native portlibs.
 The first 3DS build downloads and checksum-verifies the app-local curl
 and Mbed TLS sources. It builds their 3DS ports into `deps/3ds/tls` using
-the same toolchain as the CIA.
+the same toolchain as the CIA. The AVIF decoder is built from pinned
+libavif and dav1d sources via scripts/bootstrap-avif.sh; see the
+[dependency notices](docs/licenses/) and [reader notes](docs/READER.md).
 
 ## Compatibility probe
 - Tsuyoushi format mangareader-kei/1; no changes to the downloaded extension.

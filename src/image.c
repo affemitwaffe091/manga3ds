@@ -7,6 +7,9 @@
 #include <jpeglib.h>
 #include <png.h>
 #include <webp/decode.h>
+#ifdef MANGA_AVIF
+#include <avif/avif.h>
+#endif
 #define ENCODED_MAX (4u*1024u*1024u)
 #define SOURCE_SIDE 32768u
 #define SOURCE_PIXELS (48u*1024u*1024u)
@@ -118,11 +121,48 @@ static int decode_webp(const uint8_t *src,size_t len,MangaImageLimit l,MangaImag
  c.output.colorspace=MODE_RGB;c.output.is_external_memory=1;c.output.u.RGBA.rgba=out->rgb;c.output.u.RGBA.stride=(int)w*3;c.output.u.RGBA.size=(size_t)w*h*3;
  VP8StatusCode rc=WebPDecode(src,len,&c);WebPFreeDecBuffer(&c.output);if(rc!=VP8_STATUS_OK){manga_image_free(out);return fail(err,"WebP decode failed");}return 0;
 }
+#ifdef MANGA_AVIF
+/* AV1 still images; CPU-only ARMv6 build, no NEON or external conversion.
+ * Limit full-resolution decode separately from the final RGB allocation. */
+static int decode_avif(const uint8_t *src,size_t len,MangaImageLimit l,MangaImage *out,char err[128]){
+ avifDecoder *d=avifDecoderCreate();
+ if(!d)return fail(err,"AVIF initialization");
+ int rc=-1;unsigned w,h;
+ d->codecChoice=AVIF_CODEC_CHOICE_DAV1D;d->maxThreads=1;
+ d->ignoreExif=AVIF_TRUE;d->ignoreXMP=AVIF_TRUE;
+ d->imageSizeLimit=l.max_pixels<=1400000u?3000000u:6000000u;
+ d->imageDimensionLimit=16384;d->imageCountLimit=1;
+ avifResult r=avifDecoderSetIOMemory(d,src,len);
+ if(r==AVIF_RESULT_OK)r=avifDecoderParse(d);
+ if(r!=AVIF_RESULT_OK||d->imageCount!=1){fail(err,r==AVIF_RESULT_OK?"animated AVIF unsupported":avifResultToString(r));goto done;}
+ if(fit(d->image->width,d->image->height,l,&w,&h)){fail(err,"AVIF dimensions exceed limits");goto done;}
+ r=avifDecoderNextImage(d);
+ if(r!=AVIF_RESULT_OK){fail(err,avifResultToString(r));goto done;}
+ if(fit(d->image->width,d->image->height,l,&w,&h)){fail(err,"AVIF decoded dimensions exceed limits");goto done;}
+ if(w!=d->image->width||h!=d->image->height){
+  r=avifImageScale(d->image,w,h,&d->diag);
+  if(r!=AVIF_RESULT_OK){fail(err,avifResultToString(r));goto done;}
+ }
+ if(alloc_image(out,w,h)){fail(err,"AVIF output allocation");goto done;}
+ avifRGBImage rgb;avifRGBImageSetDefaults(&rgb,d->image);
+ rgb.depth=8;rgb.format=AVIF_RGB_FORMAT_RGB;rgb.ignoreAlpha=AVIF_TRUE;
+ rgb.maxThreads=1;rgb.chromaUpsampling=AVIF_CHROMA_UPSAMPLING_NEAREST;
+ rgb.pixels=out->rgb;rgb.rowBytes=w*3;
+ r=avifImageYUVToRGB(d->image,&rgb);
+ if(r!=AVIF_RESULT_OK){fail(err,avifResultToString(r));goto done;}
+ rc=0;
+ done:avifDecoderDestroy(d);if(rc)manga_image_free(out);return rc;
+}
+#endif
 int manga_image_decode(const uint8_t *src,size_t len,MangaImageLimit l,MangaImage *out,char err[128]){
  if(!out||!err)return -1;
  memset(out,0,sizeof(*out));err[0]=0;if(!src||len<12||len>ENCODED_MAX)return fail(err,"encoded image size exceeds limits");
  if(src[0]==0xff&&src[1]==0xd8)return decode_jpeg(src,len,l,out,err);
  if(!png_sig_cmp(src,0,8))return decode_png(src,len,l,out,err);
  if(!memcmp(src,"RIFF",4)&&!memcmp(src+8,"WEBP",4))return decode_webp(src,len,l,out,err);
+#ifdef MANGA_AVIF
+ avifROData data={src,len};
+ if(avifPeekCompatibleFileType(&data))return decode_avif(src,len,l,out,err);
+#endif
  return fail(err,"unsupported image format");
 }

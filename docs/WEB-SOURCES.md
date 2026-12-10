@@ -8,7 +8,7 @@ converter remain in the development repository and its history.
 | Source | Available in this build | Remaining limitation |
 | --- | --- | --- |
 | MangaDex | Catalogue, search, chapters, and pages. Reading verified on New Nintendo 3DS | Safe English chapters hosted by MangaDex |
-| Atsumaru | Catalogue, search, chapters, and pages | Safe comics and public image URLs |
+| Atsumaru | Catalogue, search, chapters, and pages, including AVIF; reading verified on New Nintendo 3DS | Safe comics and public image URLs |
 | MangaDot | Catalogue, search, and complete English user-upload lists | Signed reader delivery |
 | Comix | Homepage catalogue, local search, and title details | Site-wide search, chapter lists, and images use signed interfaces |
 | Mgeko | Diagnostic entry | Cloudflare challenge blocks ordinary requests from DroidDeck |
@@ -48,7 +48,7 @@ bounded reads, and cancellation. The 3DS build uses the app-local TLS 1.3
 transport from [AnimeTail3DS](https://github.com/affemitwaffe091/animetail3ds/commit/2e869548f320c64bdab1853d155c030790181ca0),
 with curl 8.18.0 and Mbed TLS 3.6.5 pinned by checksum. Cancelling an
 operation also discards its pending timers before the next action. The
-existing native JPEG, PNG, and WebP decoder handles pages.
+native JPEG, PNG, WebP and AVIF decoder handles pages on the console.
 
 ## Investigation
 
@@ -352,3 +352,29 @@ The official MangaDex test page initialized directly at 800px (four
 GPU tiles); SELECT returned to the picker without changing its width.
 The temporary test adapter was removed.
 Host UI, scaling, viewport and source-loader regression tests passed.
+
+
+## Source resilience and native AVIF (2026-12-10)
+
+Atsumaru now validates individual catalogue and chapter rows, filters duplicate
+and locked chapters, provides synopsis and group metadata, supports up to 10,000
+chapter rows, and pauses for one minute after HTTP 429. Comix merges repeated
+homepage entries across sections, supports alternate-title matches and richer
+title details, and refreshes the homepage cache after one minute. MangaDex
+deduplicates chapter IDs and reports incomplete feeds at its existing 1,000-row
+fetch ceiling.
+
+Live DroidDeck checks: MangaDex official test image decoded, Atsumaru returned
+12 chapters and 37 page URLs for the test title, MangaDot returned 275 English
+chapter entries, and Comix returned public title details. Mgeko still returns
+HTTP 403 browser challenge; MangaFire still requires a site token. Comix and
+MangaDot signed reader delivery remain unsupported.
+
+The physical New 3DS Atsumaru test initially failed with Unsupported public
+image format: the selected safe-rated title used AVIF pages. After integrating
+libavif/dav1d and accepting the public CDN AVIF paths, the same source opened
+its chapter and decoded three consecutive pages successfully. The logged
+fetch-plus-decode times were 4.612, 3.207 and 2.866 seconds. The GPU reader
+reported 60.1 FPS for a 120-frame scrolling sample (23 intervals over 20 ms).
+The previous scrolling pipeline is unchanged. This is not a comprehensive
+test of all AVIF variants or Old 3DS.
