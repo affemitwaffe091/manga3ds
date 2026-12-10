@@ -47,6 +47,11 @@ static uint64_t pageSelectionTime;
 static char sourceKey[256],titleKey[4097],chapterKey[65],chapterCredit[513];
 static MangaView view={100,0,0,0};
 static bool busy,dirty=true,wide,wideAllowed,gpuActive,rtl;
+static bool panDirty,bottomPending;
+static uint64_t bottomDrawTime,scrollStart;
+static unsigned scrollFrames,scrollSlowFrames;
+static uint64_t scrollLast;
+static void scroll_report(void);
 /* Adult sources remain listed behind the persistent opt-in. */
 static bool includeAdult,contentPrompt,toonilyMature;
 typedef struct {unsigned index;MangaImage image;} CoverSlot;
@@ -79,6 +84,24 @@ static void safe_text(char *dst,size_t cap,const char *src){
 }
 static void logline(const char *s){
  FILE *f=fopen("sdmc:/3ds/manga3ds/reader.log","a");if(f){fprintf(f,"%s\n",s);fclose(f);}
+}
+/* Report measured presentation cadence, not just GPU execution time.
+ * A run with fewer than 15 samples is too short to be useful. */
+static void scroll_report(void){
+ if(scrollFrames>=15&&scrollLast>scrollStart){
+  char msg[160];unsigned ms=(unsigned)(scrollLast-scrollStart);
+  unsigned fps10=(unsigned)((uint64_t)(scrollFrames-1)*10000/ms);
+  snprintf(msg,sizeof msg,"Scroll %s: %u.%u fps, %u frames, %u intervals > 20 ms",gpuActive?"GPU":"CPU",fps10/10,fps10%10,scrollFrames,scrollSlowFrames);
+  logline(msg);
+ }
+ scrollFrames=scrollSlowFrames=0;scrollStart=scrollLast=0;
+}
+static void scroll_sample(uint64_t now){
+ if(scrollFrames&&now-scrollLast>100)scroll_report();
+ if(!scrollFrames)scrollStart=now;
+ else if(now-scrollLast>20)scrollSlowFrames++;
+ scrollLast=now;scrollFrames++;
+ if(scrollFrames>=120)scroll_report();
 }
 static void worker_main(void *arg){
  Worker *job=arg;Runtime *r=NULL;CURL *cover_connection=NULL;
@@ -141,6 +164,16 @@ static void submit(Action a,unsigned index,json_t *meta){
  snprintf(w.mode,sizeof w.mode,"%s",mode);snprintf(w.query,sizeof w.query,"%s",query);
  atomic_store(&w.cancel,false);atomic_store(&w.done,false);busy=true;
  if(a!=LOAD_COVER)note("Loading... B cancels");atomic_store(&w.ready,true);
+}
+/* Only commit catalogue navigation after the worker returns a valid result.
+ * Failed or cancelled requests leave the displayed page and query intact. */
+static void request_catalog(const char *requestedMode,unsigned requestedPage,const char *requestedQuery){
+ if(busy)return;
+ w.action=LOAD_CATALOG;w.index=0;w.page=requestedPage;w.meta=NULL;
+ w.adult=includeAdult;w.mature=toonilyMature;
+ snprintf(w.mode,sizeof w.mode,"%s",requestedMode);snprintf(w.query,sizeof w.query,"%s",requestedQuery);
+ atomic_store(&w.cancel,false);atomic_store(&w.done,false);busy=true;
+ note("Loading... B cancels");atomic_store(&w.ready,true);
 }
 static void clear_prefetch(void){
  manga_image_free(&prefetched);prefetchAttempted=false;queuedTurn=false;
@@ -294,14 +327,19 @@ static void complete(void){
   if(queuedTurn&&(screen==READING||screen==PAGES)){unsigned index=queuedPage;queuedTurn=false;open_page(index,false);}
   queuedTurn=false;return;
  }
- if(w.rc||atomic_load(&w.cancel)){
+ /* If a catalogue result was already committed by QuickJS, retain it
+  * on a late B press so the visible list and runtime indices agree.
+  * SELECT still discards results after returning to the picker. */
+ if(w.rc||(atomic_load(&w.cancel)&&!(w.action==LOAD_CATALOG&&screen==CATALOG))){
   json_decref(w.result);w.result=NULL;manga_image_free(&w.image);
   note(atomic_load(&w.cancel)?"Cancelled":w.error[0]?w.error:"Operation failed");
   return;
  }
  switch(w.action){
- case OPEN_WEB_SOURCE:
- case LOAD_CATALOG:covers_clear();replace(&catalog,w.result);w.result=NULL;screen=CATALOG;selected=0;note("");break;
+ case LOAD_CATALOG:
+  sourcePage=w.page;snprintf(mode,sizeof mode,"%s",w.mode);snprintf(query,sizeof query,"%s",w.query);
+  /* fall through */
+ case OPEN_WEB_SOURCE:covers_clear();replace(&catalog,w.result);w.result=NULL;screen=CATALOG;selected=0;note("");break;
  case LOAD_CHAPTERS:
   replace(&chapters,w.result);w.result=NULL;screen=CHAPTERS;selected=0;
   note(json_is_true(json_object_get(chapters,"more"))?"Partial chapter list":str(chapters,"notice"));break;
@@ -364,15 +402,19 @@ static void input(u32 down,u32 held){
   if((down&(rtl?KEY_R:KEY_L))&&readerPage){turn_page(readerPage-1);return;}
   if((down&KEY_ZL)||((held&KEY_X)&&(down&KEY_Y))){view.fit_width=!view.fit_width;view.zoom=100;manga_view_start(&current,&view,wide?800:400);dirty=true;return;}
   if((down&KEY_ZR)||((held&KEY_A)&&(down&KEY_Y))){rtl=!rtl;dirty=true;return;}
-  if(held&KEY_TOUCH){touchPosition t;hidTouchRead(&t);manga_view_touch(&current,&view,wide?800:400,t.px,t.py);dirty=true;}
+  int oldX=view.pan_x,oldY=view.pan_y;
+  if(held&KEY_TOUCH){touchPosition t;hidTouchRead(&t);manga_view_touch(&current,&view,wide?800:400,t.px,t.py);}
   circlePosition cp;hidCircleRead(&cp);
-  if(abs(cp.dx)>18){view.pan_x+=(cp.dx/12)*(wide?2:1);dirty=true;}
-  if(abs(cp.dy)>18){view.pan_y-=cp.dy/12;dirty=true;}
+  if(abs(cp.dx)>18)view.pan_x+=(cp.dx/12)*(wide?2:1);
+  if(abs(cp.dy)>18)view.pan_y-=cp.dy/12;
   if(down&KEY_X){manga_view_zoom(&current,&view,wide?800:400,view.zoom+25);dirty=true;}
   if(down&KEY_Y){manga_view_zoom(&current,&view,wide?800:400,view.zoom>100?view.zoom-25:100);dirty=true;}
   if(down&KEY_A){view.rotate=(view.rotate+1)%4;manga_view_start(&current,&view,wide?800:400);dirty=true;}
-  if(held&KEY_UP){view.pan_y-=8;dirty=true;}if(held&KEY_DOWN){view.pan_y+=8;dirty=true;}
-  if(held&KEY_LEFT){view.pan_x-=wide?16:8;dirty=true;}if(held&KEY_RIGHT){view.pan_x+=wide?16:8;dirty=true;}
+  if(held&KEY_UP)view.pan_y-=8;if(held&KEY_DOWN)view.pan_y+=8;
+  if(held&KEY_LEFT)view.pan_x-=wide?16:8;if(held&KEY_RIGHT)view.pan_x+=wide?16:8;
+  MangaLayout layout;
+  if(!manga_view_layout(&current,&view,wide?800:400,240,1,&layout)&&
+     (oldX!=view.pan_x||oldY!=view.pan_y))panDirty=true;
   return;
  }
  unsigned n=count(),oldSelected=selected;
@@ -398,10 +440,10 @@ static void input(u32 down,u32 held){
    sourcePage=1;selected=0;strcpy(mode,"popular");query[0]=0;
    submit(OPEN_WEB_SOURCE,webSelection,json_array_get(webSources,webSelection));return;
   }
-  if(down&KEY_X){if(keyboard(query,sizeof query)){strcpy(mode,"search");sourcePage=1;submit(LOAD_CATALOG,0,NULL);}dirty=true;return;}
-  if(down&KEY_Y){strcpy(mode,!strcmp(mode,"latest")?"popular":"latest");sourcePage=1;submit(LOAD_CATALOG,0,NULL);return;}
-  if((down&KEY_R)&&json_is_true(json_object_get(catalog,"more"))){sourcePage++;submit(LOAD_CATALOG,0,NULL);return;}
-  if((down&KEY_L)&&sourcePage>1){sourcePage--;submit(LOAD_CATALOG,0,NULL);return;}
+  if(down&KEY_X){char requested[sizeof query];snprintf(requested,sizeof requested,"%s",query);if(keyboard(requested,sizeof requested))request_catalog("search",1,requested);dirty=true;return;}
+  if(down&KEY_Y){request_catalog(!strcmp(mode,"latest")?"popular":"latest",1,"");return;}
+  if((down&KEY_R)&&json_is_true(json_object_get(catalog,"more"))){request_catalog(mode,sourcePage+1,query);return;}
+  if((down&KEY_L)&&sourcePage>1){request_catalog(mode,sourcePage-1,query);return;}
  }
  if(screen==PAGES&&oldSelected!=selected){
   pageSelectionTime=net_now();prefetchAttempted=false;
@@ -449,10 +491,22 @@ int main(void){
   if(thread&&!aptShouldClose()){complete();if(!busy&&deferredDown){down|=deferredDown;held|=deferredHeld;deferredDown=0;}input(down,held);}
   if(aptShouldClose())break;
   if(thread){maybe_prefetch();maybe_cover();}
-  if(dirty){
-   draw_top();if(aptShouldClose())break;
-   draw_menu();gfxFlushBuffers();gfxScreenSwapBuffers(GFX_TOP,false);gfxScreenSwapBuffers(GFX_BOTTOM,false);dirty=false;
-  }
+  /* Top screen can present at every VBlank; its bottom-screen
+   * minimap is refreshed at 15 Hz while panning and once at rest. */
+  uint64_t now=net_now();
+  bool topChanged=dirty||panDirty;
+  if(panDirty)bottomPending=true;
+  bool bottomChanged=dirty||(bottomPending&&(!panDirty||now-bottomDrawTime>=67));
+  if(topChanged||bottomChanged){
+   if(topChanged){draw_top();if(aptShouldClose())break;}
+   if(bottomChanged){draw_menu();bottomPending=false;bottomDrawTime=net_now();}
+   gfxFlushBuffers();
+   if(topChanged)gfxScreenSwapBuffers(GFX_TOP,false);
+   if(bottomChanged)gfxScreenSwapBuffers(GFX_BOTTOM,false);
+   if(panDirty&&!dirty&&screen==READING)scroll_sample(net_now());
+   else if(scrollFrames)scroll_report();
+   dirty=false;panDirty=false;
+  }else if(scrollFrames)scroll_report();
   if(!aptShouldClose())gspWaitForVBlank();
  }
  if(aptShouldClose())logline("APT requested close");

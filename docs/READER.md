@@ -182,3 +182,20 @@ Allocation failure falls back to original-resolution textures.
 
 Host checkerboard, odd-edge, rotation, zoom, wide-mode and viewport
 tests pass, including UBSan for the prefilter.
+
+### 800px scrolling cadence (New 3DS, 2026-12-10)
+
+Top-screen panning now redraws independently of the bottom-screen minimap,
+which updates at most every 67 ms during motion and once when motion stops.
+The app's VBlank wait is retained; the redundant C3D_FRAME_SYNCDRAW wait
+is removed while GPU queue synchronization remains enabled. Preview
+sampling precomputes coordinates and writes contiguous framebuffer columns.
+
+On the same physical New 3DS MangaDex page, the instrumented reader
+reported 25.7 FPS, then 47.8 FPS without the extra VBlank, then 60.6–60.7
+FPS after preview optimization. Each final directional sample covered
+42 frames, with eight intervals over 20 ms. These are software
+presentation-cadence measurements, not external display measurements;
+frame pacing is not perfectly uniform. Horizontal/rotated performance
+has not been separately established. Viewport, scaling and UI regressions
+passed; normal START exit was confirmed.

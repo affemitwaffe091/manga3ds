@@ -42,7 +42,7 @@ globalThis.__tsuyoushi={create(host,meta){
  }
  let cursors=Object.create(null);
  async function catalogue(page,mode,q){
-  const key=JSON.stringify([mode,q]);if(page===1)cursors=Object.create(null);
+  const key=JSON.stringify([mode,q]);
   const params={content_rating:"safe",lang:"en",sortOrder:"desc",limit:28};
   if(mode==="search"){params.search=q;params.sortBy="relevance";}
   else params.sortBy=mode==="popular"?"views":"latest";
@@ -63,10 +63,14 @@ globalThis.__tsuyoushi={create(host,meta){
    const d=await data("/search",params,"pages/SearchPage");p=d.field("payload");api=false;
   }
   if(!Array.isArray(p.manga_list))throw Error("Invalid MangaDot catalogue");
+  // Validate rows before replacing cursor state, retaining the current
+  // navigation chain if a refresh or a new search fails.
+  const mangas=p.manga_list.filter(x=>x?.content_rating==="safe"&&!x.is_adult&&validId(x.id)&&typeof x.title==="string"&&x.title.trim()).map(x=>({title:x.title,url:id(x.id),cover:typeof x.photo==="string"&&/^\/uploads\/[a-zA-Z0-9_./-]+\.(?:jpg|jpeg|png|webp)$/i.test(x.photo)?base+x.photo:""}));
+  if(page===1)cursors=Object.create(null);
   const next=p.pagination?.next_cursor;
   if(api&&typeof next==="string"&&next.length<=4096&&next!==params.cursor)cursors[key+":"+(page+1)]=next;
   else delete cursors[key+":"+(page+1)];
-  return {mangas:p.manga_list.filter(x=>x.content_rating==="safe"&&!x.is_adult).map(x=>({title:x.title,url:id(x.id),cover:typeof x.photo==="string"&&/^\/uploads\/[a-zA-Z0-9_./-]+\.(?:jpg|jpeg|png|webp)$/i.test(x.photo)?base+x.photo:""})),hasNextPage:!!cursors[key+":"+(page+1)]};
+  return {mangas,hasNextPage:!!cursors[key+":"+(page+1)]};
  }
  function chapterRows(rows){
   const seen=new Set(), chapters=[];

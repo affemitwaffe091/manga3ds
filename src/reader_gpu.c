@@ -95,7 +95,9 @@ int reader_gpu_draw(const MangaImage *im,MangaView *v,unsigned width,uint8_t *fb
   char info[100];snprintf(info,sizeof info,"prefilter %ux%u -> %ux%u",fx,fy,texture_w,texture_h);gpu_log(info);
  }
  if(aptShouldClose()||!count)return -1;
- if(!C3D_FrameBegin(C3D_FRAME_SYNCDRAW)){gpu_log("frame begin failed");return -1;}
+ /* The app loop already waits for VBlank after presenting. FrameBegin(0)
+  * still drains the preceding GPU queue, without waiting a second VBlank. */
+ if(!C3D_FrameBegin(0)){gpu_log("frame begin failed");return -1;}
  C2D_TargetClear(target,0);C3D_FrameDrawOn(target);
  C2D_SceneSize(240,width,true);C2D_ViewReset();
  C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);

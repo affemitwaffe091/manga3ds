@@ -75,11 +75,18 @@ void manga_view_preview(const MangaImage *im,MangaView *v,uint16_t *dst,unsigned
  int x0=p.x+(int)((uint64_t)v->pan_x*p.w/l.w),y0=p.y+(int)((uint64_t)v->pan_y*p.h/l.h);
  int x1=p.x+(int)((uint64_t)(v->pan_x+top_width)*p.w/l.w)-1,y1=p.y+(int)((uint64_t)(v->pan_y+240)*p.h/l.h)-1;
  x1=clamp(x1,x0,p.x+p.w-1);y1=clamp(y1,y0,p.y+p.h-1);
- for(unsigned y=0;y<p.h;y++)for(unsigned x=0;x<p.w;x++){
+ /* Avoid two 64-bit divisions per preview pixel. The rotated LCD
+  * framebuffer is column-major, so write contiguous columns. */
+ unsigned sx[300],sy[132];
+ for(unsigned x=0;x<p.w;x++)sx[x]=(uint64_t)x*p.sw/p.w;
+ for(unsigned y=0;y<p.h;y++)sy[y]=(uint64_t)y*p.sh/p.h;
+ for(unsigned x=0;x<p.w;x++)for(unsigned y=0;y<p.h;y++){
   int xx=p.x+x,yy=p.y+y;uint16_t *q=dst+((size_t)xx*240+239-yy);
-  const uint8_t *src=pixel(im,v->rotate,(uint64_t)x*p.sw/p.w,(uint64_t)y*p.sh/p.h);
   if(xx>=x0&&xx<=x1&&yy>=y0&&yy<=y1&&(xx==x0||xx==x1||yy==y0||yy==y1)){*q=0x07ff;}
-  else *q=((src[0]>>3)<<11)|((src[1]>>2)<<5)|(src[2]>>3);
+  else {
+   const uint8_t *src=pixel(im,v->rotate,sx[x],sy[y]);
+   *q=((src[0]>>3)<<11)|((src[1]>>2)<<5)|(src[2]>>3);
+  }
  }
 }
 void manga_view_touch(const MangaImage *im,MangaView *v,unsigned top_width,int x,int y){

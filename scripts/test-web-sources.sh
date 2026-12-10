@@ -21,6 +21,7 @@ JSON
 printf '// replacement\n' >build/web-loader-fixture/mangadex.js
 printf 'invalid JSON\n' >build/web-loader-invalid/sources.json
 build/web-source-loader-test
+node tests/mangadot-pagination-test.js
 if [ "${1:-}" = "--live" ] || [ "${1:-}" = "--fixture" ]; then
  for test in web-source-test web-source-matrix-test; do
   cc -std=gnu11 -O2 -D_GNU_SOURCE -DMANGA_WEB_ONLY -Ideps/quickjs -Ibuild $HOST_JANSSON_CFLAGS $HOST_IMAGE_CFLAGS "tests/$test.c" src/web_sources.c src/runtime.c src/urlhost.c src/net.c src/image.c deps/quickjs/quickjs.c deps/quickjs/libregexp.c deps/quickjs/libunicode.c deps/quickjs/dtoa.c $HOST_JANSSON_LIBS $HOST_IMAGE_LIBS -lcurl -lz -lm -pthread -o "build/$test"

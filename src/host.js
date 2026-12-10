@@ -12,8 +12,9 @@
  globalThis.__openSource=meta=>{source=__tsuyoushi.create(host,meta);return true;};
  globalThis.__catalog=async(mode,page,query)=>{
  const result=mode==="search"?await source.getSearchManga(page,query,source.getFilterList()):mode==="latest"?await source.getLatestUpdates(page):await source.getPopularManga(page);
- mangas=result.mangas.slice(0,200);chapters=[];pages=[];
- return JSON.stringify({items:mangas.map(x=>({name:String(x.title||"Untitled"),url:String(x.url||""),cover:typeof x.cover==="string"?x.cover.slice(0,1024):""})),more:!!result.hasNextPage});
+ const next=result.mangas.slice(0,200);
+ const serialized=JSON.stringify({items:next.map(x=>({name:String(x.title||"Untitled"),url:String(x.url||""),cover:typeof x.cover==="string"?x.cover.slice(0,1024):""})),more:!!result.hasNextPage});
+ mangas=next;chapters=[];pages=[];return serialized;
  };
  globalThis.__chapters=async i=>{const result=await source.fetchMangaUpdate(at(mangas,i),[],true,true);chapters=result.chapters.slice(0,10000);pages=[];return JSON.stringify({items:chapters.map(x=>({name:String(x.name||"Chapter"),url:String(x.url||""),credit:String(x.credit||"").slice(0,512)})),more:!!result.more||result.chapters.length>chapters.length,summary:typeof result.summary==="string"?result.summary.slice(0,500):undefined,notice:typeof result.notice==="string"?result.notice.slice(0,120):undefined});};
  globalThis.__pages=async i=>{pages=(await source.getPageList(at(chapters,i))).slice(0,1000);return JSON.stringify({items:pages.map((x,i)=>({name:"Page "+(i+1),url:String(x.imageUrl||x.url||"")}))});};
