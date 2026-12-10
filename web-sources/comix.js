@@ -36,7 +36,7 @@ globalThis.__tsuyoushi = { create(host, meta) {
       for (const row of titles) {
         if (!safeTitle(row)) continue;
         rows.push({
-          title: row.title, url: row.url, cover:typeof row.poster?.medium==="string"&&/^\/images\/covers\/[a-zA-Z0-9_./@-]+\.(?:jpg|jpeg|png|webp)$/i.test(row.poster.medium)?base+row.poster.medium:"",
+          title: row.title, url: row.url, cover:typeof row.poster?.medium==="string"&&/^\/images\/covers\/[a-zA-Z0-9_./@-]+\.(?:jpg|jpeg|png|webp|avif)$/i.test(row.poster.medium)?base+row.poster.medium:"",
           alternate: Array.isArray(row.altTitles) ? row.altTitles.filter(x => typeof x === "string") : [],
           popular: kind === "top" && params?.type === "trending",
           latest: kind === "list" && params?.order?.chapter_updated_at === "desc",

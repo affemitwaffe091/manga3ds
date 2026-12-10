@@ -22,6 +22,10 @@ async function atsu(){
   }
   if(u.pathname.endsWith("/page"))return reply(url,{mangaPage:{id:"one",isAdult:false,medium:"Comic",synopsis:"<p>Example summary</p>",scanlators:[null,{id:"group",name:"Group"}],lockedChapters:[{id:"locked"}]}});
   if(u.pathname.endsWith("/allChapters"))return reply(url,{chapters:[null,{id:"ok",pageCount:2,number:1,scanlationMangaId:"group"},{id:"ok",pageCount:2},{id:"locked",pageCount:2},{id:"bad/id",pageCount:2}]});
+  if(u.pathname.endsWith("/chapter"))return reply(url,{readChapter:{id:"ok",pages:[
+   {number:1,image:"/static/pages/one/second.avif"},
+   {number:0,image:"https://cdn.atsu.moe/static/pages/one/first.webp"}
+  ]}});
   throw Error("Unexpected route");
  });
  const catalogue=await source.getPopularManga(1);
@@ -30,6 +34,9 @@ async function atsu(){
  const detail=await source.fetchMangaUpdate(catalogue.mangas[0]);
  assert.equal(detail.summary,"Example summary");
  assert.deepEqual(detail.chapters,[{name:"Chapter 1",url:"one/ok",credit:"Group"}]);
+ const pages=await source.getPageList(detail.chapters[0]);
+ assert.deepEqual(pages.map(x=>x.imageUrl),["https://cdn.atsu.moe/static/pages/one/first.webp","https://cdn.atsu.moe/static/pages/one/second.avif"]);
+ await assert.rejects(source.getPageList({url:"one/ok/extra"}),/Invalid chapter reference/);
  await assert.rejects(source.getSearchManga(1,"limit"),/429/);
  const n=calls;
  await assert.rejects(source.getPopularManga(1),/rate limited/);

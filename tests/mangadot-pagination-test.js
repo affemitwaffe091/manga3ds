@@ -25,5 +25,25 @@ const source=globalThis.__tsuyoushi.create({async fetch(url,init){
  assert.deepEqual(second.mangas.map(x=>x.url),["2"]);assert.equal(second.hasNextPage,false);
  assert.equal((await source.getPopularManga(3)).mangas.length,0);
  assert.equal(requests,3);
- console.log("MangaDot malformed rows, failed search, preserved cursor and repeated cursor PASS");
+ let clock=100000, count=0;
+ Date.now=()=>clock;
+ global.setTimeout=(fn,ms)=>{clock+=ms;fn();};
+ const cycle=globalThis.__tsuyoushi.create({async fetch(url){
+  count++;
+  const u=new URL(url),cursor=u.searchParams.get("cursor");
+  assert.equal(u.pathname,"/api/search");
+  const limited=u.searchParams.get("search")==="limit";
+  return {status:limited?429:200,url,headers:{"content-type":"application/json"},
+    body:new TextEncoder().encode(JSON.stringify({manga_list:[safe(1,"First")],pagination:{next_cursor:cursor==="a"?"b":"a"}}))};
+ }},{baseUrl:base});
+ assert.equal((await cycle.getPopularManga(1)).hasNextPage,true);
+ assert.equal((await cycle.getPopularManga(2)).hasNextPage,true);
+ assert.equal((await cycle.getPopularManga(3)).hasNextPage,false);
+ await assert.rejects(cycle.getSearchManga(1,"limit"),/429/);
+ const n=count;
+ await assert.rejects(cycle.getPopularManga(1),/rate limited/);
+ assert.equal(count,n);
+ clock+=60001;
+ assert.equal((await cycle.getPopularManga(1)).hasNextPage,true);
+ console.log("MangaDot malformed rows, failed search, cursor cycles and cooldown PASS");
 })().catch(e=>{console.error(e);process.exitCode=1;});

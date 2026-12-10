@@ -378,3 +378,22 @@ fetch-plus-decode times were 4.612, 3.207 and 2.866 seconds. The GPU reader
 reported 60.1 FPS for a 120-frame scrolling sample (23 intervals over 20 ms).
 The previous scrolling pipeline is unchanged. This is not a comprehensive
 test of all AVIF variants or Old 3DS.
+
+### Decoder and source follow-up (2026-12-10)
+
+- Atsumaru uses explicit page numbers when they form a unique contiguous
+  sequence; otherwise it preserves the service's response order. AVIF
+  cover paths are accepted by Atsumaru, MangaDot and Comix.
+- MangaDot invalidates stale downstream cursors, detects cursor cycles,
+  enforces a one-minute cooldown after HTTP 429 and propagates cancellation.
+  Signed delivery remains unsupported.
+- The PNG decoder now handles Adam7 interlacing using bounded scratch
+  storage. Host UBSan regressions compare interlaced and ordinary PNG
+  output byte-for-byte, including scaled output. Synthetic AVIF tests
+  check dimensions, color, scaling and malformed input.
+- Live metadata regressions passed on DroidDeck for Atsumaru, MangaDot
+  and Comix. The rebuilt CIA installed on the New 3DS and read consecutive
+  Atsumaru pages successfully (2.511 and 2.827 seconds fetch plus decode).
+  A 41-frame scroll sample reported 59.7 FPS, with eight intervals above
+  20 ms. Returning to the source picker and closing via START worked.
+  Interlaced PNG was verified on the host, not separately on hardware.

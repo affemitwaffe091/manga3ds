@@ -4,6 +4,7 @@
 #include <string.h>
 #include <setjmp.h>
 #include <limits.h>
+#include <stdbool.h>
 #include <jpeglib.h>
 #include <png.h>
 #include <webp/decode.h>
@@ -96,17 +97,35 @@ static int decode_png(const uint8_t *src,size_t len,MangaImageLimit l,MangaImage
  png_set_chunk_cache_max(p,64);png_set_chunk_malloc_max(p,1024*1024);
  png_read_info(p,info);unsigned sw=png_get_image_width(p,info),sh=png_get_image_height(p,info),w,h;
  if(fit(sw,sh,l,&w,&h)){fail(err,"PNG dimensions exceed limits");goto done;}
- if(png_get_interlace_type(p,info)!=PNG_INTERLACE_NONE){fail(err,"interlaced PNG unsupported");goto done;}
+ int interlaced=png_get_interlace_type(p,info)!=PNG_INTERLACE_NONE;
+ /* Adam7 needs persistent rows across passes. Bound the scratch image
+  * separately from the final scaled output. */
+ if(interlaced&&(uint64_t)sw*sh>(l.max_pixels<=1400000u?3000000u:6000000u)){
+  fail(err,"interlaced PNG dimensions exceed limits");goto done;
+ }
  int color=png_get_color_type(p,info),depth=png_get_bit_depth(p,info);
  if(depth==16)png_set_strip_16(p);
  if(color==PNG_COLOR_TYPE_PALETTE)png_set_palette_to_rgb(p);
  if(color==PNG_COLOR_TYPE_GRAY&&depth<8)png_set_expand_gray_1_2_4_to_8(p);
  if(png_get_valid(p,info,PNG_INFO_tRNS))png_set_tRNS_to_alpha(p);
  if(color==PNG_COLOR_TYPE_GRAY||color==PNG_COLOR_TYPE_GRAY_ALPHA)png_set_gray_to_rgb(p);
- png_set_strip_alpha(p);png_read_update_info(p,info);
+ png_set_strip_alpha(p);int passes=png_set_interlace_handling(p);png_read_update_info(p,info);
  if(png_get_channels(p,info)!=3||png_get_rowbytes(p,info)!=(size_t)sw*3||alloc_image(&s->im,w,h)){fail(err,"PNG output allocation");goto done;}
- s->row=malloc((size_t)sw*3);if(!s->row){fail(err,"PNG row allocation");goto done;}
- unsigned next=0;for(unsigned y=0;y<sh;y++){png_read_row(p,s->row,NULL);sample_row(&s->im,s->row,sw,sh,y,&next);}png_read_end(p,info);
+ unsigned next=0;
+ if(interlaced){
+  bool direct=sw==w&&sh==h;
+  if(!direct){s->row=calloc((size_t)sw*sh,3);if(!s->row){fail(err,"PNG interlace allocation");goto done;}}
+  uint8_t *rows=direct?s->im.rgb:s->row;
+  if(direct)memset(rows,0,(size_t)sw*sh*3);
+  for(int pass=0;pass<passes;pass++)for(unsigned y=0;y<sh;y++)
+   png_read_row(p,rows+(size_t)y*sw*3,NULL);
+  if(direct)next=h;
+  else for(unsigned y=0;y<sh;y++)sample_row(&s->im,rows+(size_t)y*sw*3,sw,sh,y,&next);
+ }else{
+  s->row=malloc((size_t)sw*3);if(!s->row){fail(err,"PNG row allocation");goto done;}
+  for(unsigned y=0;y<sh;y++){png_read_row(p,s->row,NULL);sample_row(&s->im,s->row,sw,sh,y,&next);}
+ }
+ png_read_end(p,info);
  if(next!=h){fail(err,"PNG incomplete");goto done;}*out=s->im;memset(&s->im,0,sizeof(s->im));rc=0;
  done:png_destroy_read_struct(&p,&info,NULL);free(s->row);manga_image_free(&s->im);free(s);return rc;
 }

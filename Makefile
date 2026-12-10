@@ -38,6 +38,20 @@ image-test:
 	$(CC) -std=c11 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -o build/image-test tests/image-test.c src/image.c src/viewport.c -ljpeg -lpng -lwebp
 	build/image-test
 
+# Native host AVIF regression (libavif and its decoder must be installed,
+# or supply the flags for a local build).
+HOST_AVIF_CFLAGS ?= $(shell pkg-config --cflags libavif)
+HOST_AVIF_LIBS ?= $(shell pkg-config --libs libavif)
+HOST_IMAGE_CFLAGS ?=
+HOST_IMAGE_LIBS ?= -ljpeg -lpng -lwebp
+.PHONY: image-avif-test
+image-avif-test:
+	mkdir -p build
+	python3 tests/make-image-fixtures.py
+	ffmpeg -loglevel error -y -i fixtures/small.png -frames:v 1 -c:v libaom-av1 -still-picture 1 fixtures/small.avif
+	$(CC) -std=c11 -g -O1 -fsanitize=undefined -DMANGA_AVIF $(HOST_AVIF_CFLAGS) $(HOST_IMAGE_CFLAGS) -o build/image-avif-test tests/image-test.c src/image.c src/viewport.c $(HOST_AVIF_LIBS) $(HOST_IMAGE_LIBS) -lz -lm -pthread
+	build/image-avif-test
+
 WEBP ?= deps/webp
 CABUNDLE ?= /etc/ssl/certs/ca-certificates.crt
 TLS_DIR := deps/3ds/tls

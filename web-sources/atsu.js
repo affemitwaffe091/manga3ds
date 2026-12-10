@@ -30,7 +30,7 @@ globalThis.__tsuyoushi={create(host,meta){
    if(!x||x.isAdult!==false||x.hidden!==false||x.mbContentRating!=="Safe"||x.medium!=="Comic"||
       !(x.chapterCount>0)||!validId(x.id)||typeof x.title!=="string"||!x.title.trim()||seen.has(x.id))continue;
    seen.add(x.id);
-   mangas.push({title:x.title,url:x.id,cover:typeof x.poster==="string"&&/^\/static\/posters\/[a-zA-Z0-9_.-]+\.(?:jpg|jpeg|png|webp)$/i.test(x.poster)?"https://cdn.atsu.moe"+x.poster:""});
+   mangas.push({title:x.title,url:x.id,cover:typeof x.poster==="string"&&/^\/static\/posters\/[a-zA-Z0-9_.-]+\.(?:jpg|jpeg|png|webp|avif)$/i.test(x.poster)?"https://cdn.atsu.moe"+x.poster:""});
   }
   return {mangas,hasNextPage:j.hits.length>0&&p*size<j.found};
  }
@@ -53,12 +53,19 @@ globalThis.__tsuyoushi={create(host,meta){
   return {chapters,summary,more:chapters.length<available.length};
  }
  async function pages(ch){
-  const [m,c]=ch.url.split("/");
+  const parts=ch.url.split("/");if(parts.length!==2)throw Error("Invalid chapter reference");
+  const [m,c]=parts;
   const j=await get("/api/read/chapter",{mangaId:ident(m),chapterId:ident(c)});
   const a=j.readChapter;
   if(!a||a.id!==c||!Array.isArray(a.pages)||!a.pages.length||a.pages.length>1000)throw Error("Unavailable chapter pages");
-  return a.pages.map(p=>{
-   let path=p.image;
+  // Use explicit page numbers if the service provides a complete,
+  // unique sequence. Otherwise retain the response order.
+  const numbers=a.pages.map(p=>p?.number);
+  const ordered=numbers.every(n=>Number.isSafeInteger(n)&&n>=0)&&
+    new Set(numbers).size===numbers.length&&Math.max(...numbers)-Math.min(...numbers)===numbers.length-1
+    ?[...a.pages].sort((a,b)=>a.number-b.number):a.pages;
+  return ordered.map(p=>{
+   let path=p?.image;
    if(typeof path!=="string")throw Error("Invalid page URL");
    if(path.startsWith("https://cdn.atsu.moe/static/"))path=path.slice("https://cdn.atsu.moe/static/".length);
    else if(path.startsWith("/static/"))path=path.slice(8);

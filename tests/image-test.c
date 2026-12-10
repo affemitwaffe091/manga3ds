@@ -19,7 +19,28 @@ static void check(const char *path,unsigned expected_w,unsigned expected_h,int t
  assert(manga_image_decode(b,n/2,manga_image_limit(0),&im,e)!=0);assert(!im.rgb);free(b);
 }
 int main(void){
- check("fixtures/small.jpg",128,96,0);check("fixtures/small.png",128,96,0);check("fixtures/small.webp",128,96,0);check("fixtures/tall.png",800,12000,1);
+ check("fixtures/small.jpg",128,96,0);check("fixtures/small.png",128,96,0);check("fixtures/small.webp",128,96,0);check("fixtures/small.adam7.png",128,96,0);check("fixtures/tall.png",800,12000,1);
+ /* Compare the complete decoded Adam7 output against an ordinary PNG,
+  * including downscaled output. */
+ size_t na,nb;uint8_t *a=readall("fixtures/small.adam7.png",&na),*b=readall("fixtures/small.png",&nb);
+ char ea[128],eb[128];MangaImage ia={0},ib={0};
+ for(unsigned k=0;k<2;k++){
+  MangaImageLimit limit=k?(MangaImageLimit){32,24,768}:manga_image_limit(1);
+  assert(!manga_image_decode(a,na,limit,&ia,ea));
+  assert(!manga_image_decode(b,nb,limit,&ib,eb));
+  assert(ia.w==ib.w&&ia.h==ib.h&&!memcmp(ia.rgb,ib.rgb,(size_t)ia.w*ia.h*3));
+  manga_image_free(&ia);manga_image_free(&ib);
+ }
+ free(a);free(b);
+#ifdef MANGA_AVIF
+ check("fixtures/small.avif",128,96,0);
+ a=readall("fixtures/small.avif",&na);
+ assert(!manga_image_decode(a,na,(MangaImageLimit){32,24,768},&ia,ea));
+ assert(ia.w==32&&ia.h==24);
+ assert(ia.rgb[3*(6*32+8)]>170&&ia.rgb[3*(6*32+8)+1]<90);
+ assert(ia.rgb[3*(18*32+8)+2]>170);
+ manga_image_free(&ia);free(a);
+#endif
  uint8_t pixels[]={255,0,0,0,255,0,0,0,255,255,255,255};MangaImage im={pixels,2,2};uint8_t out[12];MangaView v={100,0,0,0};assert(!manga_view_render(&im,&v,out,2,2,0));assert(!memcmp(pixels,out,12));
  v.rotate=1;uint8_t rotated[]={0,0,255,255,0,0,255,255,255,0,255,0};assert(!manga_view_render(&im,&v,out,2,2,0));assert(!memcmp(rotated,out,12));
  v.rotate=0;uint8_t ctr[]={255,0,0,0,0,255,255,255,255,0,255,0};assert(!manga_view_render(&im,&v,out,2,2,1));assert(!memcmp(ctr,out,12));
