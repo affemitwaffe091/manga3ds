@@ -7,12 +7,12 @@ converter remain in the development repository and its history.
 
 | Source | Available in this build | Remaining limitation |
 | --- | --- | --- |
-| MangaDex | Catalogue, search, chapters, and pages | Safe English chapters hosted by MangaDex |
+| MangaDex | Catalogue, search, chapters, and pages. Reading verified on New Nintendo 3DS | Safe English chapters hosted by MangaDex |
 | Atsumaru | Catalogue, search, chapters, and pages | Safe comics and public image URLs |
 | MangaDot | Catalogue, search, and complete English user-upload lists | Signed reader delivery |
 | Comix | Homepage catalogue, local search, and title details | Site-wide search, chapter lists, and images use signed interfaces |
 | Mgeko | Diagnostic entry | Cloudflare challenge blocks ordinary requests from DroidDeck |
-| Toonily | Popular and latest catalogues, local search, and public chapter and page metadata. CDN requests carry the chapter origin where its referrer policy permits it | Intermittent Cloudflare challenges. Real artwork decoding and on-console retest pending |
+| Toonily | Popular and latest catalogues, local search, and public chapter and page metadata. CDN requests carry the chapter origin where its referrer policy permits it | Intermittent Cloudflare challenges. Live artwork decoding remains unverified |
 | MangaFire | Diagnostic entry | Client-rendered site and token-protected data API |
 | NHentai | Documented v2 adapter for popular, latest, search, galleries, and page URLs | Live search verified. Gallery and image operations verified with synthetic data |
 
@@ -43,10 +43,12 @@ Each script exports `globalThis.__tsuyoushi.create(host, meta)` with
 `getPopularManga`, `getLatestUpdates`, `getSearchManga`, `getFilterList`,
 `fetchMangaUpdate`, `getPageList`, and `getImage`. Chapter results can
 provide a short `summary` and `notice` for a title details view. The host
-keeps certificate validation, per-source connection reuse, bounded reads,
-and cancellation. Cancelling an operation also discards its pending timers
-before the next action. The existing native JPEG, PNG, and WebP decoder
-handles pages.
+keeps certificate and hostname validation, per-source connection reuse,
+bounded reads, and cancellation. The 3DS build uses the app-local TLS 1.3
+transport from [AnimeTail3DS](https://github.com/affemitwaffe091/animetail3ds/commit/2e869548f320c64bdab1853d155c030790181ca0),
+with curl 8.18.0 and Mbed TLS 3.6.5 pinned by checksum. Cancelling an
+operation also discards its pending timers before the next action. The
+existing native JPEG, PNG, and WebP decoder handles pages.
 
 ## Investigation
 
@@ -112,12 +114,14 @@ make reader
 ```
 
 The fixture run uses the production QuickJS runtime and native image decoder.
-It covers both newly added adapters, two ordered page URLs and a 1×1 synthetic
-PNG per adapter, NHentai's rate-limit cooldown, and cancellation of a paced
+It covers two ordered page URLs and a 1×1 synthetic
+PNG each for Toonily and NHentai, NHentai's rate-limit cooldown, and cancellation of a paced
 Toonily request followed by a retry. The Toonily fixture checks both the CDN
-referrer and a page that opts out of sending it. The loader test covers default 18+
-locking, fixed source slots, manifest and script overrides, disabled or
-invalid entries, bundled fallback, and blocked source handling. Host dependencies can be
+referrer and a page that opts out of sending it. The MangaDex fixture
+checks the returned CDN base path, the 4 MiB limit fallback and HTTP 403
+handling. The loader test covers default 18+ locking, fixed source slots,
+manifest and script overrides, disabled or invalid entries, bundled fallback,
+and blocked source handling. Host dependencies can be
 supplied with `HOST_JANSSON_CFLAGS`, `HOST_JANSSON_LIBS`,
 `HOST_IMAGE_CFLAGS`, and `HOST_IMAGE_LIBS`.
 
@@ -182,4 +186,43 @@ filters to safe comics and its chapter screen reports truncated lists.
 The source matrix also confirmed that Mgeko still presents a Cloudflare
 challenge, MangaFire's catalogue expects a site token, and Comix and
 MangaDot still lack verified signed reader access. The web-only CIA was
-built locally. On-console retesting of this version remains pending.
+built locally. The subsequent TLS 1.3 build was installed and tested below.
+
+### TLS 1.3 on New Nintendo 3DS, December 10, 2026
+
+The web-only build installed as title `000400000FF4A400`. The CIA was
+1,967,040 bytes. Its SHA-256 was
+`a0c06eb070de131ed52987280bf2d9174c1e959aa740491c42a9ab4bba89fb6d`.
+
+MangaDex had rejected this console's previous TLS 1.2 requests with a
+`protocol version` alert. The installed TLS 1.3 build loaded the first
+30 entries of the live catalogue in 1.30 seconds. On the console, the
+official test title returned search results in 1.15 seconds, chapters in
+2.70 seconds, and the chapter's page list in 0.99 seconds. The actual
+page fetched and decoded in 1.01 seconds and rendered in the GPU reader.
+A temporary SD adapter selected the official test title and chapter. It
+used the bundled adapter's network and image code unchanged. These
+timings are from a single Wi-Fi test run.
+
+To reproduce, open MangaDex, search for `Official "Test" Manga`, and
+select English chapter 69, `testing img quality`. The host command
+`scripts/test-web-sources.sh --live mangadex` locates this chapter by
+ID and confirms the same 960×1378 page from a 324,010-byte download. MangaDex's adapter preserves
+the full base URL from the API and tries the official Data Saver image
+if the original exceeds 4 MiB and the API supplies a matching alternate.
+The DroidDeck fixture verifies that an HTTP 403 never triggers that
+fallback.
+
+| Source | New Nintendo 3DS result | First catalogue | Chapters or details |
+| --- | --- | ---: | ---: |
+| Atsumaru | Catalogue and chapter list | 1.11 s | 0.61 s |
+| MangaDot | Catalogue and chapter list | 1.42 s | 0.70 s |
+| Comix | Catalogue and title details | 1.49 s | 0.25 s |
+| Toonily | Catalogue and chapter list | 2.59 s | 2.31 s |
+| NHentai | Catalogue | 1.06 s | — |
+
+The matrix stops at public metadata for the sources above. Mgeko's
+browser challenge and MangaFire's token requirement were confirmed on
+DroidDeck. MangaDot and Comix remain partial because their reader
+delivery requires signed requests and a supported native signing
+workflow could not be verified.

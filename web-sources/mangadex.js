@@ -3,6 +3,8 @@ globalThis.__tsuyoushi={create(host,meta){
  const base=new URL(meta.baseUrl).origin,lang=meta.lang||"en";
  if(base!=="https://api.mangadex.org")throw Error("MangaDex API origin mismatch");
  const uuid=x=>{if(typeof x!=="string"||!/^[a-f0-9-]{36}$/i.test(x))throw Error("Invalid MangaDex ID");return x;};
+ const pageName=file=>typeof file==="string"&&file.length>0&&file.length<=256&&
+  !file.includes("/")&&!file.includes("\\")&&file!=="."&&file!=="..";
  let last=0,blockedUntil=0;
  async function get(path,params){
   if(Date.now()<blockedUntil)throw Error("MangaDex rate limited; try later");
@@ -45,16 +47,27 @@ globalThis.__tsuyoushi={create(host,meta){
   getSearchManga:(p,q)=>list(p,"search",q),fetchMangaUpdate:chapters,
   async getPageList(ch){
    const j=await get("/at-home/server/"+uuid(ch.url),[["forcePort443","true"]]);
-   const origin=new URL(j.baseUrl);
-   if(origin.protocol!=="https:"||!j.chapter||!/^[0-9a-f]{32}$/i.test(j.chapter.hash))throw Error("Invalid chapter server");
-   return j.chapter.data.map(file=>{
-    if(typeof file!=="string"||!file||file.includes("/")||file.includes("\\")||file===".."||file===".")throw Error("Invalid page filename");
-    return {imageUrl:origin.origin+"/data/"+j.chapter.hash+"/"+encodeURIComponent(file)};
-   });
+   const server=new URL(j.baseUrl);
+   if(server.protocol!=="https:"||server.port||server.search||server.hash||
+      !j.chapter||!/^[0-9a-f]{32}$/i.test(j.chapter.hash))throw Error("Invalid chapter server");
+   const {hash,data,dataSaver}=j.chapter;
+   if(!Array.isArray(data)||!data.length||data.length>1000||!data.every(pageName))throw Error("Invalid chapter pages");
+   const root=server.href.replace(/\/+$/,"");
+   const saver=Array.isArray(dataSaver)&&dataSaver.length===data.length&&dataSaver.every(pageName);
+   return data.map((file,i)=>({
+    imageUrl:root+"/data/"+hash+"/"+encodeURIComponent(file),
+    saverUrl:saver?root+"/data-saver/"+hash+"/"+encodeURIComponent(dataSaver[i]):undefined,
+   }));
   },
   async getImage(p){
    // Standard single HTTPS GET, do not split requests against the volunteer CDN.
-   const r=await host.fetch(p.imageUrl,{method:"GET",headers:{}});
+   const options={method:"GET",headers:{}};
+   let r;
+   try{r=await host.fetch(p.imageUrl,options);}
+   catch(error){
+    if(error.name!=="ResponseLimitError"||!p.saverUrl)throw error;
+    r=await host.fetch(p.saverUrl,options);
+   }
    return {isSuccessful:r.status===200,code:r.status,bytes:()=>r.body};
   }
  };

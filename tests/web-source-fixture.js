@@ -7,6 +7,10 @@ __nativeFetch = (url, method, headers) => {
     if (method !== "GET") throw Error("Unexpected Toonily fixture request method");
     return toonilyFixture(request, headers);
   }
+  if (request.origin === "https://api.mangadex.org" || request.origin === "https://cdn.example.com") {
+    if (method !== "GET") throw Error("Unexpected MangaDex fixture request method");
+    return mangaDexFixture(request);
+  }
   if (method !== "GET" || !headers["User-Agent"]?.startsWith("Manga3DS/")) {
     throw Error("Unexpected request method or user agent");
   }
@@ -69,4 +73,36 @@ function toonilyFixture(request, headers) {
   } else throw Error("Unexpected Toonily fixture request");
   return { status: 200, url: request.href, headers: { "content-type": "text/html", "referrer-policy": "strict-origin-when-cross-origin" },
            body: new TextEncoder().encode(body) };
+}
+
+let originals=0, alternates=0;
+function mangaDexFixture(request) {
+  const title="f9c33607-9180-4ba6-b85c-e4b5faee7192";
+  const chapter="010784dc-cd80-4aa5-95ee-88c7e4b30d1d";
+  const hash="0123456789abcdef0123456789abcdef";
+  const path=request.pathname;
+  const url=request.href;
+  if(request.origin==="https://cdn.example.com"){
+    if(path==="/reader-session/data/"+hash+"/large.png"){
+      if(++originals===1){
+        const error=new Error("HTTPS response exceeds the 4 MiB limit");
+        error.name="ResponseLimitError";
+        throw error;
+      }
+      return {status:403,url,headers:{},body:new Uint8Array()};
+    }
+    if(path==="/reader-session/data-saver/"+hash+"/small.png"&&++alternates===1){
+      return {status:200,url,headers:{"content-type":"image/png"},body:fixtureImage};
+    }
+    throw Error("Unexpected MangaDex fixture image");
+  }
+  let json;
+  if(path==="/manga")json={data:[{id:title,attributes:{title:{en:"Official Test Manga"}}}],total:1};
+  else if(path==="/manga/"+title+"/feed"){
+    json={data:[{id:chapter,attributes:{chapter:"1",pages:1},relationships:[]}],total:1};
+  }else if(path==="/at-home/server/"+chapter){
+    json={baseUrl:"https://cdn.example.com/reader-session/",chapter:{hash,data:["large.png"],dataSaver:["small.png"]}};
+  }else throw Error("Unexpected MangaDex fixture path");
+  return {status:200,url,headers:{"content-type":"application/json"},
+          body:new TextEncoder().encode(JSON.stringify({result:"ok",...json}))};
 }

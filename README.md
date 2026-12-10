@@ -21,6 +21,9 @@ For a new checkout:
     make
 The default build creates the web-source CIA at `build/manga3ds.cia`.
 The Makefile also requires makerom, bannertool and native portlibs.
+The first 3DS build downloads and checksum-verifies the app-local curl
+and Mbed TLS sources. It builds their 3DS ports into `deps/3ds/tls` using
+the same toolchain as the CIA.
 
 ## Compatibility probe
 - Tsuyoushi format mangareader-kei/1; no changes to the downloaded extension.

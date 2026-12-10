@@ -6,9 +6,11 @@
 #include <string.h>
 int main(int argc,char **argv){
  char err[256]={0},*code=NULL,*meta=NULL,*out=NULL;size_t len=0;Runtime *r=NULL;unsigned char *image=NULL;MangaImage decoded={0};int rc=1;
- if(net_init(NULL))return 2;
- json_t *sources=web_sources_list("build/no-web-sources","web-sources",err),*m=json_array_get(sources,0);
- if(!m||web_source_load(m,"build/no-web-sources","web-sources",false,&code,&len,err))goto done;
+ const bool fixture=argc==2&&!strcmp(argv[1],"--fixture");
+ if((argc>1&&!fixture)||net_init(NULL))return 2;
+ const char *sd=fixture?"build/web-source-fixture":"build/no-web-sources";
+ json_t *sources=web_sources_list(sd,"web-sources",err),*m=json_array_get(sources,0);
+ if(!m||web_source_load(m,sd,"web-sources",false,&code,&len,err))goto done;
  meta=json_dumps(m,JSON_COMPACT);r=runtime_open(true,code,len,meta,err);if(!r)goto done;
  if(runtime_catalog(r,"popular",1,"",&out,err))goto done;
  json_t *j=json_loads(out,0,NULL);printf("Catalogue: %zu\n",json_array_size(json_object_get(j,"items")));json_decref(j);free(out);out=NULL;
@@ -26,6 +28,12 @@ int main(int argc,char **argv){
  j=json_loads(out,0,NULL);printf("Pages: %zu\n",json_array_size(json_object_get(j,"items")));json_decref(j);free(out);out=NULL;
  if(runtime_image(r,0,&image,&len,err))goto done;
  char detail[128];if(manga_image_decode(image,len,manga_image_limit(true),&decoded,detail)){snprintf(err,256,"%s",detail);goto done;}
- printf("Decoded %ux%u (%zu bytes)\n",decoded.w,decoded.h,len);rc=0;
+ printf("Decoded %ux%u (%zu bytes)\n",decoded.w,decoded.h,len);
+ if(fixture){
+  free(image);image=NULL;
+  if(!runtime_image(r,0,&image,&len,err)||!strstr(err,"image HTTP 403"))goto done;
+  puts("MangaDex server path, size fallback and HTTP 403 handling PASS");
+ }
+ rc=0;
 done:if(rc)fprintf(stderr,"FAIL: %s\n",err);manga_image_free(&decoded);free(image);free(code);free(meta);free(out);runtime_close(r);json_decref(sources);net_exit();return rc;
 }

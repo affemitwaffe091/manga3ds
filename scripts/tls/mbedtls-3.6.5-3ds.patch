@@ -1,0 +1,129 @@
+--- a/include/mbedtls/mbedtls_config.h
++++ b/include/mbedtls/mbedtls_config.h
+@@ -258,7 +258,7 @@
+ //#define MBEDTLS_PLATFORM_VSNPRINTF_ALT
+ //#define MBEDTLS_PLATFORM_NV_SEED_ALT
+ //#define MBEDTLS_PLATFORM_SETUP_TEARDOWN_ALT
+-//#define MBEDTLS_PLATFORM_MS_TIME_ALT
++#define MBEDTLS_PLATFORM_MS_TIME_ALT
+ 
+ /**
+  * Uncomment the macro to let Mbed TLS use your alternate implementation of
+@@ -540,7 +540,7 @@
+  *
+  * Uncomment to use your own hardware entropy collector.
+  */
+-//#define MBEDTLS_ENTROPY_HARDWARE_ALT
++#define MBEDTLS_ENTROPY_HARDWARE_ALT
+ 
+ /**
+  * \def MBEDTLS_AES_ROM_TABLES
+@@ -1206,7 +1206,7 @@
+  *
+  * Uncomment this macro to disable the built-in platform entropy functions.
+  */
+-//#define MBEDTLS_NO_PLATFORM_ENTROPY
++#define MBEDTLS_NO_PLATFORM_ENTROPY
+ 
+ /**
+  * \def MBEDTLS_ENTROPY_FORCE_SHA256
+@@ -1521,7 +1521,7 @@
+  *
+  * Enable the checkup functions (*_self_test).
+  */
+-#define MBEDTLS_SELF_TEST
++//#define MBEDTLS_SELF_TEST
+ 
+ /**
+  * \def MBEDTLS_SHA256_SMALLER
+@@ -2168,7 +2168,7 @@
+  *
+  * Uncomment this to allow your own alternate threading implementation.
+  */
+-//#define MBEDTLS_THREADING_ALT
++#define MBEDTLS_THREADING_ALT
+ 
+ /**
+  * \def MBEDTLS_THREADING_PTHREAD
+@@ -3078,7 +3078,7 @@
+  *
+  * This module provides networking routines.
+  */
+-#define MBEDTLS_NET_C
++//#define MBEDTLS_NET_C
+ 
+ /**
+  * \def MBEDTLS_OID_C
+@@ -3340,7 +3340,7 @@
+  *           either MBEDTLS_PSA_ITS_FILE_C or a native implementation of
+  *           the PSA ITS interface
+  */
+-#define MBEDTLS_PSA_CRYPTO_STORAGE_C
++//#define MBEDTLS_PSA_CRYPTO_STORAGE_C
+ 
+ /**
+  * \def MBEDTLS_PSA_ITS_FILE_C
+@@ -3352,7 +3352,7 @@
+  *
+  * Requires: MBEDTLS_FS_IO
+  */
+-#define MBEDTLS_PSA_ITS_FILE_C
++//#define MBEDTLS_PSA_ITS_FILE_C
+ 
+ /**
+  * \def MBEDTLS_PSA_STATIC_KEY_SLOTS
+@@ -3761,7 +3761,7 @@
+  *
+  * Enable this layer to allow use of mutexes within Mbed TLS
+  */
+-//#define MBEDTLS_THREADING_C
++#define MBEDTLS_THREADING_C
+ 
+ /**
+  * \def MBEDTLS_TIMING_C
+@@ -3785,7 +3785,7 @@
+  *
+  * Module:  library/timing.c
+  */
+-#define MBEDTLS_TIMING_C
++//#define MBEDTLS_TIMING_C
+ 
+ /**
+  * \def MBEDTLS_VERSION_C
+--- /dev/null
++++ b/include/mbedtls/threading_alt.h
+@@ -0,0 +1,5 @@
++#ifndef MBEDTLS_THREADING_ALT_H
++#define MBEDTLS_THREADING_ALT_H
++#include <sys/lock.h>
++typedef struct { _LOCK_T lock; int ready; } mbedtls_threading_mutex_t;
++#endif
+--- a/library/entropy_poll.c
++++ b/library/entropy_poll.c
+@@ -229,3 +229,16 @@
+ #endif /* MBEDTLS_ENTROPY_NV_SEED */
+ 
+ #endif /* MBEDTLS_ENTROPY_C */
++
++#ifdef __3DS__
++#include <3ds.h>
++int mbedtls_hardware_poll(void *data, unsigned char *output, size_t len, size_t *olen)
++{
++    (void)data;
++    if (olen) *olen = 0;
++    if (!olen || len > UINT32_MAX || R_FAILED(sslcGenerateRandomData(output, (u32)len)))
++        return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
++    *olen = len;
++    return 0;
++}
++#endif
+--- a/library/platform_util.c
++++ b/library/platform_util.c
+@@ -261,3 +261,7 @@
+ #error "No mbedtls_ms_time available"
+ #endif
+ #endif /* MBEDTLS_HAVE_TIME && !MBEDTLS_PLATFORM_MS_TIME_ALT */
++#ifdef __3DS__
++#include <3ds.h>
++mbedtls_ms_time_t mbedtls_ms_time(void) { return (mbedtls_ms_time_t)(svcGetSystemTick() / (SYSCLOCK_ARM11 / 1000)); }
++#endif

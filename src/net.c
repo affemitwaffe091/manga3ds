@@ -11,9 +11,30 @@
 #ifdef __3DS__
 #include <3ds.h>
 #include <mbedtls/ssl.h>
+#include <mbedtls/threading.h>
 #include <mbedtls/x509_crt.h>
 static mbedtls_x509_crt chain;
 static CURLcode sslctx(CURL *c,void *ctx,void *p){(void)c;(void)p;mbedtls_ssl_conf_ca_chain(ctx,&chain,NULL);return CURLE_OK;}
+static void tls_mutex_init(mbedtls_threading_mutex_t *mutex){
+ LightLock_Init(&mutex->lock);
+ mutex->ready=1;
+}
+static void tls_mutex_free(mbedtls_threading_mutex_t *mutex){mutex->ready=0;}
+static int tls_mutex_lock(mbedtls_threading_mutex_t *mutex){
+ if(!mutex||!mutex->ready)return MBEDTLS_ERR_THREADING_MUTEX_ERROR;
+ LightLock_Lock(&mutex->lock);
+ return 0;
+}
+static int tls_mutex_unlock(mbedtls_threading_mutex_t *mutex){
+ if(!mutex||!mutex->ready)return MBEDTLS_ERR_THREADING_MUTEX_ERROR;
+ LightLock_Unlock(&mutex->lock);
+ return 0;
+}
+static void tls_exit(void){
+ mbedtls_x509_crt_free(&chain);
+ mbedtls_threading_free_alt();
+ sslcExit();
+}
 #endif
 #define CAP (4u*1024*1024)
 #define TOTAL (20u*1024*1024)
@@ -26,19 +47,22 @@ struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*10
 }
 int net_init(const char *ca){
 #ifdef __3DS__
-mbedtls_x509_crt_init(&chain);if(!ca||mbedtls_x509_crt_parse_file(&chain,ca)<0){mbedtls_x509_crt_free(&chain);return -1;}
+if(R_FAILED(sslcInit(0)))return -1;
+mbedtls_threading_set_alt(tls_mutex_init,tls_mutex_free,tls_mutex_lock,tls_mutex_unlock);
+mbedtls_x509_crt_init(&chain);
+if(!ca||mbedtls_x509_crt_parse_file(&chain,ca)<0){tls_exit();return -1;}
 #else
 (void)ca;
 #endif
 if(curl_global_init(CURL_GLOBAL_DEFAULT)){
 #ifdef __3DS__
-mbedtls_x509_crt_free(&chain);
+tls_exit();
 #endif
 return -1;}return 0;
 }
 void net_exit(void){curl_global_cleanup();
 #ifdef __3DS__
-mbedtls_x509_crt_free(&chain);
+tls_exit();
 #endif
 }
 int net_public_ipv4(uint32_t a){
@@ -88,7 +112,7 @@ int net_header_valid(const char *k,const char *v){
 static void headers_free(Response *r){for(size_t i=0;i<r->count;i++){free(r->headers[i].key);free(r->headers[i].value);}r->count=0;}
 void net_free(Response *r){headers_free(r);free(r->data);free(r->url);memset(r,0,sizeof(*r));}
 static size_t receive(char *p,size_t a,size_t b,void *opaque){
- Response *r=opaque;if(a&&b>SIZE_MAX/a)return 0;size_t n=a*b;if(n>CAP-r->len)return 0;
+ Response *r=opaque;if(a&&b>SIZE_MAX/a)return 0;size_t n=a*b;if(n>CAP-r->len){r->size_limit=1;return 0;}
  size_t need=r->len+n+1;
  if(need>r->capacity){
   size_t cap=r->capacity?r->capacity:16384;
@@ -157,6 +181,8 @@ int net_request(NetBudget *b,const char *url,const char *method,const unsigned c
   curl_easy_setopt(c,CURLOPT_OPENSOCKETFUNCTION,open_public);
   curl_easy_setopt(c,CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(c,CURLOPT_SSL_VERIFYHOST,2L);
 #ifdef __3DS__
+  curl_easy_setopt(c,CURLOPT_CAINFO,NULL);
+  curl_easy_setopt(c,CURLOPT_CAPATH,NULL);
   curl_easy_setopt(c,CURLOPT_SSL_CTX_FUNCTION,sslctx);
 #endif
   curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT_MS,8000L);uint64_t now=net_now();uint64_t remain=b->deadline>now?b->deadline-now:1;curl_easy_setopt(c,CURLOPT_TIMEOUT_MS,(long)(remain<60000?remain:60000));
@@ -165,6 +191,7 @@ int net_request(NetBudget *b,const char *url,const char *method,const unsigned c
   curl_easy_setopt(c,CURLOPT_HEADERFUNCTION,header);curl_easy_setopt(c,CURLOPT_HEADERDATA,out);
   curl_easy_setopt(c,CURLOPT_NOPROGRESS,0L);curl_easy_setopt(c,CURLOPT_XFERINFOFUNCTION,progress);curl_easy_setopt(c,CURLOPT_XFERINFODATA,b);
   if(!strcmp(method,"HEAD"))curl_easy_setopt(c,CURLOPT_NOBODY,1L);
+  else curl_easy_setopt(c,CURLOPT_MAXFILESIZE_LARGE,(curl_off_t)CAP);
   if(!strcmp(method,"POST")){curl_easy_setopt(c,CURLOPT_POST,1L);curl_easy_setopt(c,CURLOPT_POSTFIELDS,body?(const char*)body:"");curl_easy_setopt(c,CURLOPT_POSTFIELDSIZE_LARGE,(curl_off_t)bodylen);}
   int old_priority=network_priority_enter();
   CURLcode code=curl_easy_perform(c);network_priority_leave(old_priority);b->bytes+=out->len;
@@ -180,12 +207,17 @@ int net_request(NetBudget *b,const char *url,const char *method,const unsigned c
    (unsigned long)(total*1000),(unsigned long)(connect*1000),(unsigned long)(tls*1000),
    (unsigned long)(first*1000),fresh,(int)code);fclose(perf);}
 #endif
+  curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&out->status);
   if(code!=CURLE_OK){
+   if(out->status==200&&(out->size_limit||code==CURLE_FILESIZE_EXCEEDED)){
+    snprintf(err,160,"HTTPS response exceeds the 4 MiB limit");
+    rc=NET_RESPONSE_TOO_LARGE;
+    goto cleanup;
+   }
    double total=0;curl_easy_getinfo(c,CURLINFO_TOTAL_TIME,&total);
    snprintf(err,160,"HTTPS: %s (%zu bytes, %.1fs)",curl_easy_strerror(code),out->len,total);goto cleanup;
   }
   if(b->bytes>TOTAL){snprintf(err,160,"response budget exceeded");goto cleanup;}
-  curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&out->status);
   char *redirect=NULL;curl_easy_getinfo(c,CURLINFO_REDIRECT_URL,&redirect);
   if(out->status>=300&&out->status<400&&redirect){
    if(!net_valid_url(redirect)||hop==5){snprintf(err,160,"unsafe or excessive redirect");goto cleanup;}
@@ -249,6 +281,8 @@ static int configure_part(ImagePart *p,NetBudget *b,const char *url,const Header
  curl_easy_setopt(c,CURLOPT_OPENSOCKETFUNCTION,open_public);
  curl_easy_setopt(c,CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(c,CURLOPT_SSL_VERIFYHOST,2L);
 #ifdef __3DS__
+ curl_easy_setopt(c,CURLOPT_CAINFO,NULL);
+ curl_easy_setopt(c,CURLOPT_CAPATH,NULL);
  curl_easy_setopt(c,CURLOPT_SSL_CTX_FUNCTION,sslctx);
 #endif
  uint64_t now=net_now(),remain=b->deadline>now?b->deadline-now:1;

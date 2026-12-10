@@ -27,6 +27,8 @@ if [ "${1:-}" = "--live" ] || [ "${1:-}" = "--fixture" ]; then
  done
  if [ "$1" = "--fixture" ]; then
   mkdir -p build/web-source-fixture
+  cat tests/web-source-fixture.js web-sources/mangadex.js > build/web-source-fixture/mangadex.js
+  build/web-source-test --fixture
   for id in nhentai toonily; do
    cat tests/web-source-fixture.js "web-sources/$id.js" > "build/web-source-fixture/$id.js"
    build/web-source-matrix-test "$id" --fixture

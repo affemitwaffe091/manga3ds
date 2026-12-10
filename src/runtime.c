@@ -78,7 +78,17 @@ static JSValue native_fetch(JSContext *c,JSValueConst th,int argc,JSValueConst *
  }
  if(!JS_IsUndefined(argv[3])&&byteview(c,argv[3],&bodybuf,&body,&len))goto fail;
  trace(r,"fetch begin",len);
- if(net_request(&r->net,url,method,body,len,h,count,&response,err))goto fail;
+ int request=net_request(&r->net,url,method,body,len,h,count,&response,err);
+ if(request==NET_RESPONSE_TOO_LARGE){
+  result=JS_NewError(c);
+  if(JS_IsException(result))goto done;
+  if(JS_SetPropertyStr(c,result,"name",JS_NewString(c,"ResponseLimitError"))<0||
+     JS_SetPropertyStr(c,result,"message",JS_NewString(c,err))<0){
+   JS_FreeValue(c,result);result=JS_EXCEPTION;
+  }else result=JS_Throw(c,result);
+  goto done;
+ }
+ if(request)goto fail;
  trace(r,"fetch HTTP status",(size_t)response.status);trace(r,"fetch response",response.len);
  result=JS_NewObject(c);if(JS_IsException(result))goto done;
  JSValue headers=JS_NewObjectProto(c,JS_NULL),cookies=JS_NewArray(c);unsigned ci=0;

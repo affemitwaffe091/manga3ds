@@ -1,0 +1,72 @@
+--- a/lib/cf-socket.c
++++ b/lib/cf-socket.c
+@@ -137,6 +137,9 @@
+                          struct Curl_easy *data,
+                          curl_socket_t sockfd)
+ {
++#ifdef __3DS__
++  (void)cf; (void)data; (void)sockfd;
++#else
+   int optval = data->set.tcp_keepalive ? 1 : 0;
+ 
+   /* only set IDLE and INTVL if setting KEEPALIVE is successful */
+@@ -277,6 +280,7 @@
+ #endif
+ #endif /* USE_WINSOCK */
+   }
++#endif
+ }
+ 
+ /**
+@@ -357,7 +361,7 @@
+     return CURLE_COULDNT_CONNECT;
+   }
+ 
+-#ifdef HAVE_FCNTL
++#if defined(HAVE_FCNTL) && !defined(__3DS__)
+   if(fcntl(*sockfd, F_SETFD, FD_CLOEXEC) < 0) {
+     failf(data, "fcntl set CLOEXEC: %s",
+           curlx_strerror(SOCKERRNO, errbuf, sizeof(errbuf)));
+@@ -806,6 +810,9 @@
+  */
+ static bool verifyconnect(curl_socket_t sockfd, int *error)
+ {
++#ifdef __3DS__
++  (void)sockfd; if(error) *error = 0; return TRUE;
++#else
+   bool rc = TRUE;
+ #ifdef SO_ERROR
+   int err = 0;
+@@ -853,6 +860,7 @@
+     *error = SOCKERRNO;
+ #endif
+   return rc;
++#endif
+ }
+ 
+ /**
+@@ -2119,7 +2127,7 @@
+     return CURLE_FTP_ACCEPT_FAILED;
+   }
+ #ifndef HAVE_ACCEPT4
+-#ifdef HAVE_FCNTL
++#if defined(HAVE_FCNTL) && !defined(__3DS__)
+   if(fcntl(s_accepted, F_SETFD, FD_CLOEXEC) < 0) {
+     failf(data, "fcntl set CLOEXEC: %s",
+           curlx_strerror(SOCKERRNO, errbuf, sizeof(errbuf)));
+--- a/lib/curl_addrinfo.c
++++ b/lib/curl_addrinfo.c
+@@ -131,8 +131,13 @@
+       continue;
+ 
+     /* ignore elements with bogus address size */
++#ifndef __3DS__
+     if((size_t)ai->ai_addrlen < ss_size)
+       continue;
++#else
++    if(ai->ai_family == AF_INET && ai->ai_addrlen < 8)
++      continue;
++#endif
+ 
+     ca = curlx_malloc(sizeof(struct Curl_addrinfo) + ss_size + namelen);
+     if(!ca) {

@@ -40,15 +40,20 @@ image-test:
 
 WEBP ?= deps/webp
 CABUNDLE ?= /etc/ssl/certs/ca-certificates.crt
-ARMFLAGS := $(COMMON) -D__3DS__ -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -ffunction-sections -fdata-sections -I$(DEVKITPRO)/libctru/include -I$(DEVKITPRO)/portlibs/3ds/include -I$(WEBP)/include -specs=3dsx.specs -Wl,--gc-sections
+TLS_DIR := deps/3ds/tls
+TLS_STAMP := $(TLS_DIR)/.complete
+ARMFLAGS := $(COMMON) -D__3DS__ -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -ffunction-sections -fdata-sections -I$(TLS_DIR)/include -I$(DEVKITPRO)/libctru/include -I$(DEVKITPRO)/portlibs/3ds/include -I$(WEBP)/include -specs=3dsx.specs -Wl,--gc-sections
 HW_SRC := src/hardware_probe.c src/runtime.c src/urlhost.c src/net.c src/image.c src/viewport.c $(QJS_SRC)
-HW_LIBS := -L$(WEBP)/lib -lwebpdecoder -L$(DEVKITPRO)/portlibs/3ds/lib -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -ljpeg -lpng -lz -L$(DEVKITPRO)/libctru/lib -lctru -lm
+HW_LIBS := -L$(TLS_DIR)/lib -L$(WEBP)/lib -lwebpdecoder -L$(DEVKITPRO)/portlibs/3ds/lib -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -ljpeg -lpng -lz -L$(DEVKITPRO)/libctru/lib -lctru -lm
+$(TLS_STAMP): scripts/bootstrap-tls.sh $(wildcard scripts/tls/*.patch)
+	DEVKITPRO="$(DEVKITPRO)" sh scripts/bootstrap-tls.sh
+
 .PHONY: hardware-probe
 hardware-probe: hardware-cia
 build/reader-romfs/ca-bundle: $(CABUNDLE)
 	mkdir -p build/reader-romfs
 	cp $< $@
-build/manga3ds-hw.elf: $(HW_SRC) build/embedded.h $(wildcard src/*.h) | check-engine
+build/manga3ds-hw.elf: $(HW_SRC) build/embedded.h $(TLS_STAMP) $(wildcard src/*.h) | check-engine
 	$(ARM) $(ARMFLAGS) -o $@ $(HW_SRC) $(HW_LIBS)
 MAKEROM ?= /root/3ds-rc/tools/Project_CTR/makerom/bin/makerom
 BANNERTOOL ?= /root/3ds-rc/player/fourthtube/resource/tools/bannertool
@@ -67,8 +72,8 @@ READER_SRC := src/app.c src/web_sources.c src/content_preference.c src/runtime.c
 READER_LIBS := -ljansson -L$(DEVKITPRO)/libctru/lib -lcitro2d -lcitro3d
 .PHONY: reader
 reader: build/manga3ds.cia
-build/manga3ds-reader.elf: $(READER_SRC) build/web-embedded.h $(wildcard src/*.h) | check-engine
-	$(ARM) $(ARMFLAGS) -DMANGA_WEB_ONLY -Wl,--wrap=GSPGPU_ImportDisplayCaptureInfo -o $@ $(READER_SRC) -L$(DEVKITPRO)/portlibs/3ds/lib $(READER_LIBS) $(HW_LIBS)
+build/manga3ds-reader.elf: $(READER_SRC) build/web-embedded.h $(TLS_STAMP) $(wildcard src/*.h) | check-engine
+	$(ARM) $(ARMFLAGS) -DMANGA_WEB_ONLY -Wl,--wrap=GSPGPU_ImportDisplayCaptureInfo -o $@ $(READER_SRC) -L$(TLS_DIR)/lib -L$(DEVKITPRO)/portlibs/3ds/lib $(READER_LIBS) $(HW_LIBS)
 build/manga3ds.smdh: 3ds/icon.png
 	mkdir -p build
 	$(DEVKITPRO)/tools/bin/smdhtool --create "Manga3DS" "Native manga and webcomic reader" "Manga3DS" $< $@
