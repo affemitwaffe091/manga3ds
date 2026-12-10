@@ -16,9 +16,11 @@ int main(void){
  assert(!strcmp(code,"// other adapter\n"));free(code);
  json_decref(a);
  a=web_sources_list("build/no-web-sources","web-sources",err);
- assert(a&&json_array_size(a)==1);
+ assert(a&&json_array_size(a)==8);
  assert(!web_source_load(json_array_get(a,0),"build/no-web-sources","web-sources",&code,&n,err));
- assert(n>1000);free(code);json_decref(a);
+ assert(n>1000);free(code);
+ assert(web_source_load(json_array_get(a,4),"build/no-web-sources","web-sources",&code,&n,err));
+ json_decref(a);
  puts("Web source list replacement, two source selections, local overrides, ROM fallback, unsafe IDs and disabled entries PASS");
  return 0;
 }

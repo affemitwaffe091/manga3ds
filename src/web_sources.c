@@ -48,6 +48,8 @@ json_t *web_sources_list(const char *sd,const char *rom,char err[256]){
 }
 int web_source_load(json_t *m,const char *sd,const char *rom,char **code,size_t *len,char err[256]){
  *code=NULL;*len=0;char p[512];if(!valid(m)){snprintf(err,256,"Invalid web source");return -1;}
+ const char *state=str(m,"status");
+ if(state&&!strcmp(state,"blocked")){snprintf(err,256,"Source unavailable: %s",str(m,"id"));return -1;}
  const char *id=str(m,"id");
  struct stat st;
  if(!path(p,sd,id,".js")&&!stat(p,&st)){

@@ -1,3 +1,81 @@
 [
-  {"abi":1,"id":"mangadex","name":"MangaDex","baseUrl":"https://api.mangadex.org","lang":"en","enabled":true}
+  {
+    "abi": 1,
+    "id": "mangadex",
+    "name": "MangaDex",
+    "baseUrl": "https://api.mangadex.org",
+    "lang": "en",
+    "enabled": true,
+    "status": "ready"
+  },
+  {
+    "abi": 1,
+    "id": "atsu",
+    "name": "Atsumaru",
+    "baseUrl": "https://atsu.moe",
+    "lang": "en",
+    "enabled": true,
+    "status": "ready",
+    "detail": "Public catalogue and reader metadata"
+  },
+  {
+    "abi": 1,
+    "id": "mangadot",
+    "name": "MangaDot",
+    "baseUrl": "https://mangadot.net",
+    "lang": "en",
+    "enabled": true,
+    "status": "partial",
+    "detail": "Catalogue and chapter preview; signed delivery unsupported"
+  },
+  {
+    "abi": 1,
+    "id": "comix",
+    "name": "Comix",
+    "baseUrl": "https://comix.li",
+    "lang": "en",
+    "enabled": true,
+    "status": "catalogue",
+    "detail": "Public homepage catalogue only; local search"
+  },
+  {
+    "abi": 1,
+    "id": "mgeko",
+    "name": "Mgeko",
+    "baseUrl": "https://mgeko.cc",
+    "lang": "en",
+    "enabled": true,
+    "status": "blocked",
+    "detail": "HTTP 403 browser challenge"
+  },
+  {
+    "abi": 1,
+    "id": "toonily",
+    "name": "Toonily",
+    "baseUrl": "https://toonily.com",
+    "lang": "en",
+    "enabled": true,
+    "status": "blocked",
+    "detail": "HTTP 403 browser challenge"
+  },
+  {
+    "abi": 1,
+    "id": "mangafire",
+    "name": "MangaFire",
+    "baseUrl": "https://mangafire.to",
+    "lang": "en",
+    "enabled": true,
+    "status": "blocked",
+    "detail": "Browser-only shell; reader unavailable"
+  },
+  {
+    "abi": 1,
+    "id": "nhentai",
+    "name": "NHentai",
+    "baseUrl": "https://nhentai.net",
+    "lang": "en",
+    "enabled": true,
+    "status": "blocked",
+    "detail": "18+ source; HTTP 403; not implemented"
+  }
 ]

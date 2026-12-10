@@ -236,10 +236,14 @@ static void draw_menu(void){
    char name[34];const char *s=screen==SOURCES&&i==0?"Web sources":screen==SOURCES&&i==1?"Dark Legacy Comics (built-in)":screen==SOURCES&&i==2?"Keiyoushi APKs (experimental)":screen==SOURCES&&i==3?"Legacy Tsuyoushi registry":str(entry(i),screen==KEI_CATALOG?"title":"name");
    int warning=screen==REGISTRY&&keiRegistry?(int)json_integer_value(json_object_get(entry(i),"warning")):KEI_SAFE;
    const char *tag=warning==KEI_NSFW?"[18+] ":warning==KEI_MIXED?"[Mix] ":"";
+   if(screen==WEB_SOURCES){const char *state=str(entry(i),"status");if(!strcmp(state,"blocked"))tag="[--] ";else if(!strcmp(state,"partial"))tag="[~] ";else if(!strcmp(state,"catalogue"))tag="[List] ";}
    safe_text(name,sizeof name-strlen(tag),s);printf("%c %s%s\n",i==selected?'>':' ',tag,name);
   }
   if(screen==SOURCES)puts("A: open | Y: remove installed");
-  else if(screen==WEB_SOURCES)puts("A: open | X: reload | B: back");
+  else if(screen==WEB_SOURCES){
+   puts("A: open | X: reload | B: back");
+   if(*str(entry(selected),"detail")){char c[96];safe_text(c,sizeof c,str(entry(selected),"detail"));printf("%.90s\n",c);}
+  }
   else if(screen==REGISTRY)puts(keiRegistry?"A: convert probe | X: filter | B: back":"A: install | X: filter | B: back");
   else if(screen==CATALOG)puts("A: open | X: search | Y: latest\nL/R: catalogue page");
   else if(screen==KEI_CATALOG)puts(json_is_true(json_object_get(keiResult,"readerSupported"))?"A: chapters | B: back\nOriginal APK output":"Original APK output | B: back\nRead-only catalogue probe");
@@ -339,7 +343,7 @@ static void complete(void){
  case OPEN_WEB_SOURCE:case OPEN_SOURCE:webReading=w.action==OPEN_WEB_SOURCE;keiReading=false;/* fall through */
  case LOAD_CATALOG:replace(&catalog,w.result);w.result=NULL;screen=CATALOG;selected=0;note("");break;
  case LOAD_KEI_CHAPTERS:keiReading=true;/* fall through */
- case LOAD_CHAPTERS:replace(&chapters,w.result);w.result=NULL;screen=CHAPTERS;selected=0;note("");break;
+ case LOAD_CHAPTERS:replace(&chapters,w.result);w.result=NULL;screen=CHAPTERS;selected=0;note(json_is_true(json_object_get(chapters,"more"))?"Partial chapter list":"");break;
  case LOAD_KEI_PAGES:case LOAD_PAGES:clear_prefetch();pageSelectionTime=net_now();replace(&pages,w.result);w.result=NULL;screen=PAGES;selected=0;note("");
   if(*chapterKey&&!reader_progress_load(PROGRESS_DIR,chapterKey,json_array_size(items(pages)),&selected)){
    char msg[64];snprintf(msg,sizeof msg,"Saved page %u - A to resume",selected+1);note(msg);
@@ -436,6 +440,7 @@ static void input(u32 down,u32 held){
   snprintf(sourceKey,sizeof sourceKey,"legacy:%s",selected==1?"builtin-darklegacy":str(entry(selected),"id"));
   sourcePage=1;strcpy(mode,"popular");query[0]=0;submit(OPEN_SOURCE,0,entry(selected));
  }else if(screen==WEB_SOURCES){
+  if(!strcmp(str(entry(selected),"status"),"blocked")){note(str(entry(selected),"detail"));return;}
   webSelection=selected;snprintf(sourceKey,sizeof sourceKey,"web:%s",str(entry(selected),"id"));
   sourcePage=1;strcpy(mode,"popular");query[0]=0;submit(OPEN_WEB_SOURCE,selected,entry(selected));
  }else if(screen==REGISTRY){
