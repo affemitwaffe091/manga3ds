@@ -253,3 +253,53 @@ manga/chapter; it was removed afterwards. The bundled adapter and all
 reader scaling code remain unchanged. The viewport and prefilter host
 regression tests also passed. Closing during an in-flight network request
 was not specifically verified in this run.
+
+## Graphical source interface
+
+The CIA boots directly into a native dual-screen graphical source picker.
+All eight configured entries keep their existing status and age settings.
+MangaDex, Atsumaru, MangaDot, Comix, Toonily and NHentai have separate
+source-inspired themes and catalogue layouts. The remaining unavailable
+sources are identified in the picker. These are native adaptations for
+the 3DS screen sizes, not browser copies or claims of complete website
+feature parity.
+
+For safe-rated catalogues where cover metadata is exposed, the bundled
+MangaDex, Atsumaru, MangaDot and Comix adapters return public thumbnail
+URLs. A cancellable worker retrieves only the currently visible group,
+downsizing the covers into a bounded 12-entry in-memory cache. Cover
+requests are lower priority than reading and explicit navigation.
+The UI shows a neutral placeholder if a cover is missing or fails.
+Age-restricted source settings are unchanged; these catalogues use
+neutral graphical cards without thumbnail downloads.
+
+Controls:
+- D-pad or touch: browse/select a source or item; A or a row tap opens it.
+- SELECT (or the Sources touch button): return to the source picker from
+  catalogue, chapters, page selection, or the reader.
+- X: catalogue search using the Nintendo keyboard, or reload sources in
+  the picker; Y: switch popular/latest, or content settings in the picker.
+- L/R: catalogue pages, chapter/page list jumps, or reader page turns.
+- Reader: X/Y zoom, A rotate, ZL fit, ZR direction; press ZL+ZR together
+  (or tap Wide) to switch 400/800px mode on supported hardware.
+- B: back; START: close. The existing HOME Menu shutdown guards remain.
+
+The graphics menus use native framebuffers, keeping the GPU manga
+renderer and scaling algorithm unchanged. The bundled bitmap font
+is generated from DejaVu Sans; see assets/DejaVu-COPYRIGHT.
+Latin-1 characters are supported; other scripts currently use fallback
+characters. Regenerate the font with scripts/gen-ui-font.py and Pillow.
+
+Run make ui-test for theme differentiation, touch mapping, and framebuffer
+bounds checks.
+
+Physical UI verification (2026-12-10): live catalogue screenshots for
+MangaDex, Atsumaru, MangaDot and Comix show their decoded covers and
+source-specific layouts. The system keyboard opened and returned
+successfully. The final build booted into the picker; a single source tap
+opened the test catalogue. The official MangaDex test page displayed in
+GPU mode at 400 and 800 pixels, and SELECT returned directly to the
+picker with normal screen width restored. The temporary test adapter was
+removed. Host UI, source-loader, viewport and prefilter tests passed.
+The additional live host test command timed out during its rebuild;
+this is not recorded as a passed end-to-end host test.

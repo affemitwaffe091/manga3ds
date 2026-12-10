@@ -20,7 +20,7 @@ globalThis.__tsuyoushi={create(host,meta){
    per_page:size,page:p
   });
   if(!Array.isArray(j.hits))throw Error("Unexpected search response");
-  return {mangas:j.hits.map(x=>x.document).filter(x=>x&&!x.isAdult&&!x.hidden&&x.mbContentRating==="Safe"&&x.medium==="Comic"&&x.chapterCount>0).map(x=>({title:x.title,url:ident(x.id)})),hasNextPage:p*size<j.found};
+  return {mangas:j.hits.map(x=>x.document).filter(x=>x&&!x.isAdult&&!x.hidden&&x.mbContentRating==="Safe"&&x.medium==="Comic"&&x.chapterCount>0).map(x=>({title:x.title,url:ident(x.id),cover:typeof x.poster==="string"&&/^\/static\/posters\/[a-zA-Z0-9_.-]+\.(?:jpg|jpeg|png|webp)$/i.test(x.poster)?"https://cdn.atsu.moe"+x.poster:""})),hasNextPage:p*size<j.found};
  }
  async function chapters(m){
   const id=ident(m.url),d=await get("/api/manga/page",{id}),info=d.mangaPage;

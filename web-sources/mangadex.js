@@ -22,11 +22,11 @@ globalThis.__tsuyoushi={create(host,meta){
  async function list(page,mode,q){
   const limit=30,offset=(page-1)*limit;
   if(offset<0||offset>=10000)return {mangas:[],hasNextPage:false};
-  const params=[...safe,["limit",limit],["offset",offset]];
+  const params=[...safe,["limit",limit],["offset",offset],["includes[]","cover_art"]];
   if(mode==="search")params.push(["title",q]);
   else params.push([mode==="latest"?"order[latestUploadedChapter]":"order[followedCount]","desc"]);
   const j=await get("/manga",params);
-  return {mangas:j.data.map(x=>({title:x.attributes.title[lang]||x.attributes.title.en||Object.values(x.attributes.title)[0]||"Untitled",url:uuid(x.id)})),hasNextPage:offset+limit<Math.min(j.total,10000)};
+  return {mangas:j.data.map(x=>({title:x.attributes.title[lang]||x.attributes.title.en||Object.values(x.attributes.title)[0]||"Untitled",url:uuid(x.id),cover:(()=>{const f=x.relationships?.find(r=>r.type==="cover_art")?.attributes?.fileName;return typeof f==="string"&&/^[a-zA-Z0-9._-]+$/.test(f)?"https://uploads.mangadex.org/covers/"+uuid(x.id)+"/"+f+".256.jpg":"";})()})),hasNextPage:offset+limit<Math.min(j.total,10000)};
  }
  async function chapters(manga){
   let all=[],offset=0;

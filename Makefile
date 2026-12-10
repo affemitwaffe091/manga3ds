@@ -68,11 +68,11 @@ build/manga3ds-hw.cia: build/manga3ds-hw.elf build/manga3ds-hw.smdh build/manga3
 .PHONY: hardware-cia
 hardware-cia: build/manga3ds-hw.cia
 
-READER_SRC := src/app.c src/web_sources.c src/content_preference.c src/runtime.c src/urlhost.c src/net.c src/image.c src/viewport.c src/reader_scale.c src/reader_gpu.c src/reader_progress.c $(QJS_SRC)
+READER_SRC := src/app.c src/ui.c src/web_sources.c src/content_preference.c src/runtime.c src/urlhost.c src/net.c src/image.c src/viewport.c src/reader_scale.c src/reader_gpu.c src/reader_progress.c $(QJS_SRC)
 READER_LIBS := -ljansson -L$(DEVKITPRO)/libctru/lib -lcitro2d -lcitro3d
 .PHONY: reader
 reader: build/manga3ds.cia
-build/manga3ds-reader.elf: $(READER_SRC) build/web-embedded.h $(TLS_STAMP) $(wildcard src/*.h) | check-engine
+build/manga3ds-reader.elf: $(READER_SRC) src/ui_font.inc build/web-embedded.h $(TLS_STAMP) $(wildcard src/*.h) | check-engine
 	$(ARM) $(ARMFLAGS) -DMANGA_WEB_ONLY -Wl,--wrap=GSPGPU_ImportDisplayCaptureInfo -o $@ $(READER_SRC) -L$(TLS_DIR)/lib -L$(DEVKITPRO)/portlibs/3ds/lib $(READER_LIBS) $(HW_LIBS)
 build/manga3ds.smdh: 3ds/icon.png
 	mkdir -p build
@@ -120,3 +120,12 @@ reader-scale-test:
 build/reader-romfs/web-sources/%: web-sources/%
 	mkdir -p build/reader-romfs/web-sources
 	cp $< $@
+
+# Host-side graphical layout, touch mapping, and framebuffer bounds checks.
+HOST_UI_JANSSON_CFLAGS ?= -Ibuild/host-jansson/usr/include
+HOST_UI_JANSSON_LIBS ?= build/host-jansson/usr/lib/aarch64-linux-gnu/libjansson.a
+.PHONY: ui-test
+ui-test:
+	mkdir -p build
+	$(CC) -std=c11 -O2 -UNDEBUG $(HOST_UI_JANSSON_CFLAGS) tests/ui-test.c src/ui.c src/viewport.c $(HOST_UI_JANSSON_LIBS) -o build/ui-test
+	build/ui-test

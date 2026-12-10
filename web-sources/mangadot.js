@@ -49,7 +49,7 @@ globalThis.__tsuyoushi={create(host,meta){
   const d=await data("/search",params,"pages/SearchPage"),p=d.field("payload");
   if(!Array.isArray(p.manga_list))throw Error("Invalid MangaDot catalogue");
   if(p.pagination?.next_cursor)cursors[key+(page+1)]=p.pagination.next_cursor;
-  return {mangas:p.manga_list.filter(x=>x.content_rating==="safe"&&!x.is_adult).map(x=>({title:x.title,url:id(x.id)})),hasNextPage:!!p.pagination?.next_cursor};
+  return {mangas:p.manga_list.filter(x=>x.content_rating==="safe"&&!x.is_adult).map(x=>({title:x.title,url:id(x.id),cover:typeof x.photo==="string"&&/^\/uploads\/[a-zA-Z0-9_./-]+\.(?:jpg|jpeg|png|webp)$/i.test(x.photo)?base+x.photo:""})),hasNextPage:!!p.pagination?.next_cursor};
  }
  function chapterRows(rows){
   const seen=new Set(), chapters=[];
