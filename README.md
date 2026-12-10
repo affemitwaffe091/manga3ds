@@ -1,6 +1,11 @@
 # Manga3DS
 
 Experimental native Nintendo 3DS manga reader, targeting both Old and New 3DS.
+The CIA opens directly to the eight sources listed in the
+[web source compatibility notes](docs/WEB-SOURCES.md). The APK converter
+and legacy registry remain available for development in the repository.
+The last combined CIA build is recorded in [commit 123ad5d](https://github.com/affemitwaffe091/manga3ds/commit/123ad5db3a16f50ee807139703263c1bd48b89b3).
+
 Historical first milestone: an unmodified Tsuyoushi manga extension in QuickJS-ng with
 an actual HTML/CSS selector engine and deterministic, synthetic HTTP responses.
 The initial runtime probe has since progressed to a functional reader on New 3DS.
@@ -14,8 +19,8 @@ For a new checkout:
     npm ci
     make test
     make
-Output: build/manga3ds.cia (native CIA reader). The Makefile also requires the
-listed makerom, bannertool and native portlibs dependencies.
+The default build creates the web-source CIA at `build/manga3ds.cia`.
+The Makefile also requires makerom, bannertool and native portlibs.
 
 ## Compatibility probe
 - Tsuyoushi format mangareader-kei/1; no changes to the downloaded extension.
@@ -29,7 +34,7 @@ listed makerom, bannertool and native portlibs dependencies.
   These are experimental caps, not measured console budgets.
 - No MVD, New 3DS CPU boost, or New 3DS-specific dependency.
 
-## Next milestones
+## Early development milestones
 1. Implement bounded HTTPS host with TLS validation, redirects, request deadlines,
    cookie isolation, and cancellable jobs, with no arbitrary filesystem access.
 2. Registry parsing, opt-in extension installation, source browsing and search.
@@ -57,13 +62,12 @@ time zones are rejected explicitly.
 
 ## Keiyoushi APK conversion development branch
 
-The CIA reader now has an experimental native APK-to-JavaScript AOT
-preparation path. It reads the official current protobuf extension
-index, converts selected simple methods from original APKs on-device,
-and runs them in a restricted QuickJS context. The first authenticated
-Dark Legacy Comics ABI profile supports end-to-end live reading on New 3DS;
-other APKs still require broader compatibility work. The existing Tsuyoushi reader is retained as a
-legacy fallback. See [the implementation and remaining milestones](docs/KEIYOUSHI-AOT.md).
+The historical CIA on `feat/keiyoushi-aot` includes the native
+APK-to-JavaScript AOT preparation path. It reads the protobuf extension index,
+converts selected methods from original APKs on-device, and runs them in a
+restricted QuickJS context. The authenticated Dark Legacy Comics ABI
+profile demonstrated live reading on New 3DS. See the
+[implementation and remaining milestones](docs/KEIYOUSHI-AOT.md).
 
 ## Native reader
 

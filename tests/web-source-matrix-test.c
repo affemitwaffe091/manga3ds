@@ -93,14 +93,14 @@ int main(int argc, char **argv) {
     int rc = 1;
     Runtime *r = NULL;
     json_t *j = NULL, *v, *m = NULL;
-    json_t *sources = web_sources_list(sd, "web-sources", true, err);
+    json_t *sources = web_sources_list(sd, "web-sources", err);
     json_array_foreach(sources, i, v)
         if (!strcmp(str(v, "id"), id)) m = v;
     if (!m) goto done;
 
     const bool blocked = !strcmp(str(m, "status"), "blocked");
     meta = json_dumps(m, JSON_COMPACT);
-    if (!meta || (!blocked && web_source_load(m, sd, "web-sources", &code, &len, err))) goto done;
+    if (!meta || (!blocked && web_source_load(m, sd, "web-sources", true, &code, &len, err))) goto done;
     r = runtime_open(true, blocked ? blocked_probe : code,
                      blocked ? strlen(blocked_probe) : len, meta, err);
     if (!r) goto done;

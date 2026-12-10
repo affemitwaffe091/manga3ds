@@ -1,7 +1,11 @@
 #include "runtime.h"
 #include "urlhost.h"
 #include "quickjs.h"
+#ifdef MANGA_WEB_ONLY
+#include "web-embedded.h"
+#else
 #include "embedded.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -152,6 +156,7 @@ int runtime_image(Runtime *r,unsigned index,unsigned char **bytes,size_t *len,ch
  JSValue ab;uint8_t *p;size_t n;if(!byteview(c,v,&ab,&p,&n)&&n&&n<=4*1024*1024){*bytes=malloc(n);if(*bytes){memcpy(*bytes,p,n);*len=n;}}
  JS_FreeValue(c,ab);JS_FreeValue(c,v);if(!*bytes){snprintf(err,256,"invalid or oversized image");return -1;}return 0;
 }
+#ifndef MANGA_WEB_ONLY
 const char *runtime_fixture_bundle(size_t *len){*len=extension_len;return extension;}
 const char *runtime_fixture_meta(void){return rawmeta;}
 
@@ -312,3 +317,4 @@ fail:
  /* An interrupted or failed operation cannot poison the next call. */
  runtime_aot_close(s);*session=NULL;return -1;
 }
+#endif

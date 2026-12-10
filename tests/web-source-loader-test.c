@@ -3,33 +3,59 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-int main(void){
- char err[256]={0},*code=NULL;size_t n=0;
- json_t *a=web_sources_list("build/web-loader-fixture","web-sources",false,err);
- assert(a&&json_array_size(a)==2);
- json_t *x=json_array_get(a,0),*y=json_array_get(a,1);
- assert(!strcmp(json_string_value(json_object_get(x,"id")),"mangadex"));
- assert(!strcmp(json_string_value(json_object_get(y,"id")),"other"));
- assert(!web_source_load(x,"build/web-loader-fixture","web-sources",&code,&n,err));
- assert(!strcmp(code,"// replacement\n"));free(code);
- assert(!web_source_load(y,"build/web-loader-fixture","web-sources",&code,&n,err));
- assert(!strcmp(code,"// other adapter\n"));free(code);
- json_decref(a);
- a=web_sources_list("build/no-web-sources","web-sources",false,err);
- assert(a&&json_array_size(a)==6);
- assert(!web_source_load(json_array_get(a,0),"build/no-web-sources","web-sources",&code,&n,err));
- assert(n>1000);free(code);
- assert(web_source_load(json_array_get(a,4),"build/no-web-sources","web-sources",&code,&n,err));
- json_decref(a);
- a=web_sources_list("build/no-web-sources","web-sources",true,err);
- assert(a&&json_array_size(a)==8);
- json_t *adult=json_array_get(a,7);
- assert(json_is_true(json_object_get(adult,"adult")));
- assert(!strcmp(json_string_value(json_object_get(adult,"id")),"nhentai"));
- assert(!web_source_load(adult,"build/no-web-sources","web-sources",&code,&n,err));
- free(code);
- json_decref(a);
- puts("Web source adult opt-in filter PASS");
- puts("Web source list replacement, two source selections, local overrides, ROM fallback, unsafe IDs and disabled entries PASS");
- return 0;
+
+static void check_sources(json_t *sources) {
+    const char *ids[] = {"mangadex", "atsu", "mangadot", "comix", "mgeko", "toonily", "mangafire", "nhentai"};
+    assert(sources && json_array_size(sources) == sizeof(ids) / sizeof(*ids));
+    for (size_t i = 0; i < sizeof(ids) / sizeof(*ids); i++) {
+        json_t *source = json_array_get(sources, i);
+        assert(!strcmp(json_string_value(json_object_get(source, "id")), ids[i]));
+    }
+}
+
+int main(void) {
+    const char *fixture = "build/web-loader-fixture";
+    const char *rom = "web-sources";
+    const char *sd = "build/no-web-sources";
+    char err[256] = {0}, *code = NULL;
+    size_t len = 0;
+
+    json_t *sources = web_sources_list(fixture, rom, err);
+    check_sources(sources);
+    assert(!*err);
+    json_t *md = json_array_get(sources, 0);
+    assert(!strcmp(json_string_value(json_object_get(md, "name")), "MangaDex"));
+    assert(!strcmp(json_string_value(json_object_get(md, "lang")), "de"));
+    assert(!web_source_load(md, fixture, rom, false, &code, &len, err));
+    assert(!strcmp(code, "// replacement\n"));
+    free(code);
+
+    assert(web_source_load(json_array_get(sources, 1), fixture, rom, false, &code, &len, err));
+    assert(strstr(err, "Disabled"));
+    assert(web_source_load(json_array_get(sources, 5), fixture, rom, false, &code, &len, err));
+    assert(strstr(err, "18+"));
+    json_decref(sources);
+
+    sources = web_sources_list(sd, rom, err);
+    check_sources(sources);
+    assert(!web_source_load(json_array_get(sources, 0), sd, rom, false, &code, &len, err));
+    assert(len > 1000);
+    free(code);
+    assert(web_source_load(json_array_get(sources, 4), sd, rom, false, &code, &len, err));
+    assert(strstr(err, "Cloudflare"));
+
+    json_t *adult = json_array_get(sources, 7);
+    assert(web_source_load(adult, sd, rom, false, &code, &len, err));
+    assert(strstr(err, "18+"));
+    assert(!web_source_load(adult, sd, rom, true, &code, &len, err));
+    free(code);
+    json_decref(sources);
+
+    sources = web_sources_list("build/web-loader-invalid", rom, err);
+    check_sources(sources);
+    assert(strstr(err, "SD source manifest"));
+    json_decref(sources);
+
+    puts("Eight fixed source rows, SD overrides, ROM fallback, blocked and disabled entries, and 18+ lock PASS");
+    return 0;
 }

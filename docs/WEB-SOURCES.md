@@ -1,9 +1,9 @@
 # Native web sources
 
 Manga3DS loads each site through its own JavaScript adapter in the native
-QuickJS runtime. The eight default sources come from the DroidDeck target
-list. The reader, its APK converter, and SD adapter replacement share the
-same CIA.
+QuickJS runtime. The CIA starts on the eight-source list from the DroidDeck
+targets. The legacy registry, built-in Dark Legacy Comics demo, and APK
+converter remain in the development repository and its history.
 
 | Source | Available in this build | Remaining limitation |
 | --- | --- | --- |
@@ -17,19 +17,21 @@ same CIA.
 | NHentai | Documented v2 adapter for popular, latest, search, galleries, and page URLs | Live search verified. Gallery and image operations verified with synthetic data |
 
 The web source menu shows `[--]` for unavailable sources, `[~]` for partial
-adapters, and `[List]` for Comix. Toonily and NHentai are hidden until the
-persistent 18+ setting is enabled. Press Y in Web sources to open the existing
-content prompt. `[18+~]` denotes a partial adapter that requires this opt-in.
+adapters, and `[List]` for Comix. Toonily and NHentai remain visible with
+the `[18+ lock]` marker until the persistent 18+ setting is enabled.
+Press Y to open the content prompt. `[18+~]` denotes an unlocked partial
+18+ adapter.
 Only open works you are authorized to read.
 
 ## Install or replace sources
 
 The CIA packages the manifest and six adapters in ROMFS. Create
 `/3ds/manga3ds/web-sources/` on the SD card to install replacements. An SD
-`sources.json` replaces the default manifest. An SD `<id>.js` takes
-precedence over the built-in script with the same ID. Press X in the Web
-sources menu to reload the manifest. Each opened source gets an isolated
-QuickJS context. Use trusted adapter files.
+`sources.json` overrides configuration by bundled source ID. The eight
+bundled names, order, and required adult flags are retained. A disabled
+source remains visible with `[Off]`. An SD `<id>.js` takes precedence over
+the built-in script with the same ID. Press X to reload the configuration.
+Each opened source gets an isolated QuickJS context. Use trusted adapter files.
 
 ABI 1 manifest entries require `id`, `name`, `baseUrl` (HTTPS), `abi: 1`,
 and `enabled: true`. The ID uses lowercase letters, digits, underscores,
@@ -111,8 +113,8 @@ The fixture run uses the production QuickJS runtime and native image decoder.
 It covers both newly added adapters, two ordered page URLs and a 1×1 synthetic
 PNG per adapter, NHentai's rate-limit cooldown, and cancellation of a paced
 Toonily request followed by a retry. The loader test covers default 18+
-visibility, manifest and script overrides, disabled or invalid entries,
-bundled fallback, and blocked source handling. Host dependencies can be
+locking, fixed source slots, manifest and script overrides, disabled or
+invalid entries, bundled fallback, and blocked source handling. Host dependencies can be
 supplied with `HOST_JANSSON_CFLAGS`, `HOST_JANSSON_LIBS`,
 `HOST_IMAGE_CFLAGS`, and `HOST_IMAGE_LIBS`.
 
@@ -137,9 +139,17 @@ live run fetched chapter metadata without requesting the listed images.
 The NHentai live run used an empty-result query. Reading via either new
 adapter still needs an authorized live image test.
 
-### New Nintendo 3DS installation
+### Earlier combined CIA installation
 
 The physical New Nintendo 3DS accepted the 1,987,520-byte CIA and listed
 Manga3DS under title ID 000400000FF4A400. The CIA SHA-256 is
 `48824ec110a0b45c1b94ca293d80ec248b39d5e7d2c7ba5138fc3d40163bb689`.
 The compatibility and playback tests above ran on DroidDeck.
+
+### Web-source-only CIA
+
+The December 10, 2026 web-only build produced a 1,848,256-byte CIA.
+The source matrix, fixture checks, and reader regressions passed on DroidDeck.
+The linked reader executable contained the QuickJS web runtime and lacked
+the registry, APK converter, and legacy fixture entry points. This build
+was verified locally for the branch and left uninstalled.

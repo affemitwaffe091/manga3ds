@@ -1,8 +1,8 @@
 # Native image reader overhaul
 
-The Manga3DS reader is shared by the existing legacy source backend and
-the experimental Keiyoushi APK converter. This change does not modify
-the AOT compiler, API bindings or source compatibility profile.
+The Manga3DS web-source CIA uses the native image reader described here.
+The hardware verification below also records earlier tests through the
+legacy source and Keiyoushi APK entry points.
 
 Technical inspiration: [3dslibris](https://github.com/RigleGit/3dslibris)
 by Rigle and the original dslibris contributors, particularly its

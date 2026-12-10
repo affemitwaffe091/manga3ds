@@ -13,7 +13,10 @@ check-engine:
 build/deps.js: src/deps.js src/ascii-domain.js package-lock.json
 	mkdir -p build
 	node_modules/.bin/esbuild src/deps.js --bundle --platform=browser --target=es2022 --alias:tr46=./src/ascii-domain.js --minify --outfile=$@
-build/embedded.h: scripts/embed.py src/native-url.js src/host.js src/polyfills.js build/deps.js fixtures/extension.js fixtures/meta.json fixtures/flow.js
+RUNTIME_ASSETS := scripts/embed.py src/native-url.js src/host.js src/polyfills.js build/deps.js
+build/web-embedded.h: $(RUNTIME_ASSETS)
+	python3 scripts/embed.py --web
+build/embedded.h: $(RUNTIME_ASSETS) fixtures/extension.js fixtures/meta.json fixtures/flow.js
 	python3 scripts/embed.py
 build/probe-host: src/probe.c $(QJS_SRC) build/embedded.h | check-engine
 	$(CC) $(COMMON) -o $@ $(filter %.c,$^) -lm -pthread
@@ -60,12 +63,12 @@ build/manga3ds-hw.cia: build/manga3ds-hw.elf build/manga3ds-hw.smdh build/manga3
 .PHONY: hardware-cia
 hardware-cia: build/manga3ds-hw.cia
 
-READER_SRC := src/app.c src/web_sources.c src/content_preference.c src/kei_index.c src/kei_apk.c src/apk_v2.c src/dex_aot.c src/kei_prepare.c src/kei_catalog.c src/kei_reader.c src/kei_text_page.c src/runtime.c src/urlhost.c src/net.c src/registry.c src/image.c src/viewport.c src/reader_scale.c src/reader_gpu.c src/reader_progress.c $(QJS_SRC)
+READER_SRC := src/app.c src/web_sources.c src/content_preference.c src/runtime.c src/urlhost.c src/net.c src/image.c src/viewport.c src/reader_scale.c src/reader_gpu.c src/reader_progress.c $(QJS_SRC)
 READER_LIBS := -ljansson -L$(DEVKITPRO)/libctru/lib -lcitro2d -lcitro3d
 .PHONY: reader
 reader: build/manga3ds.cia
-build/manga3ds-reader.elf: src/dex_link.inc src/dex_runtime.inc src/dex_try.inc src/dex_factory.inc $(READER_SRC) build/embedded.h $(wildcard src/*.h) | check-engine
-	$(ARM) $(ARMFLAGS) -Wl,--wrap=GSPGPU_ImportDisplayCaptureInfo -o $@ $(READER_SRC) -L$(DEVKITPRO)/portlibs/3ds/lib $(READER_LIBS) $(HW_LIBS)
+build/manga3ds-reader.elf: $(READER_SRC) build/web-embedded.h $(wildcard src/*.h) | check-engine
+	$(ARM) $(ARMFLAGS) -DMANGA_WEB_ONLY -Wl,--wrap=GSPGPU_ImportDisplayCaptureInfo -o $@ $(READER_SRC) -L$(DEVKITPRO)/portlibs/3ds/lib $(READER_LIBS) $(HW_LIBS)
 build/manga3ds.smdh: 3ds/icon.png
 	mkdir -p build
 	$(DEVKITPRO)/tools/bin/smdhtool --create "Manga3DS" "Native manga and webcomic reader" "Manga3DS" $< $@
