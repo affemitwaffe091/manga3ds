@@ -27,7 +27,7 @@ static int valid(json_t *m){
  return id_ok(id)&&name&&*name&&strlen(name)<=128&&base&&net_valid_url(base)&&
    json_integer_value(json_object_get(m,"abi"))==1&&json_is_true(json_object_get(m,"enabled"));
 }
-json_t *web_sources_list(const char *sd,const char *rom,char err[256]){
+json_t *web_sources_list(const char *sd,const char *rom,bool adult,char err[256]){
  char p[512];size_t n;char *raw=NULL;json_t *out=json_array();
  if(!out)return NULL;
  struct stat st;
@@ -40,7 +40,7 @@ json_t *web_sources_list(const char *sd,const char *rom,char err[256]){
  if(!json_is_array(root)||json_array_size(root)>64){snprintf(err,256,"Invalid web source manifest");json_decref(root);return out;}
  size_t i,j;json_t *m,*old;
  json_array_foreach(root,i,m){
-  if(!valid(m))continue;
+  if(!valid(m)||(!adult&&json_is_true(json_object_get(m,"adult"))))continue;
   int dup=0;json_array_foreach(out,j,old)if(!strcmp(str(m,"id"),str(old,"id")))dup=1;
   if(!dup)json_array_append(out,m);
  }

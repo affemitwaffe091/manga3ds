@@ -7,7 +7,7 @@
 int main(int argc,char **argv){
  char err[256]={0},*code=NULL,*meta=NULL,*out=NULL;size_t len=0;Runtime *r=NULL;unsigned char *image=NULL;MangaImage decoded={0};int rc=1;
  if(net_init(NULL))return 2;
- json_t *sources=web_sources_list("build/no-web-sources","web-sources",err),*m=json_array_get(sources,0);
+ json_t *sources=web_sources_list("build/no-web-sources","web-sources",false,err),*m=json_array_get(sources,0);
  if(!m||web_source_load(m,"build/no-web-sources","web-sources",&code,&len,err))goto done;
  meta=json_dumps(m,JSON_COMPACT);r=runtime_open(true,code,len,meta,err);if(!r)goto done;
  if(runtime_catalog(r,"popular",1,"",&out,err))goto done;

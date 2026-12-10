@@ -1,0 +1,110 @@
+/* Documented anonymous read interface: https://nhentai.net/api/v2/docs */
+globalThis.__tsuyoushi = { create(host, meta) {
+  const base = new URL(meta.baseUrl).origin;
+  if (base !== "https://nhentai.net") throw Error("Invalid NHentai origin");
+
+  const userAgent = host.userAgent + " (https://github.com/affemitwaffe091/manga3ds)";
+  const decoder = new TextDecoder();
+  let retryAt = 0;
+  let gallery;
+  let cdn;
+  const validId = id => /^[1-9][0-9]{0,15}$/.test(String(id));
+  const imageOrigin = /^https:\/\/i[1-9][0-9]*\.nhentai\.net$/;
+
+  async function fetch(url, accept) {
+    if (Date.now() < retryAt) throw Error("NHentai rate limit; try again later");
+    const r = await host.fetch(url, { method: "GET", headers: {
+      "Accept": accept, "User-Agent": userAgent,
+    }});
+    if (r.headers["cf-mitigated"] === "challenge") throw Error("NHentai browser challenge");
+    if (r.status === 401 || r.status === 403 || r.status === 451) {
+      throw Error("NHentai access restricted (HTTP " + r.status + ")");
+    }
+    if (r.status === 429) {
+      const header = r.headers["retry-after"];
+      const seconds = Number(header);
+      const delay = seconds > 0 ? seconds * 1000 : Date.parse(header) - Date.now();
+      retryAt = Date.now() + (delay > 0 ? delay : 60000);
+      throw Error("NHentai rate limit; try again later");
+    }
+    return r;
+  }
+
+  async function api(path, params = {}) {
+    const url = new URL("/api/v2/" + path, base);
+    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
+    const r = await fetch(url.href, "application/json");
+    if (r.status !== 200) throw Error("NHentai API HTTP " + r.status);
+    if (new URL(r.url).origin !== base ||
+        !/^application\/json\b/i.test(r.headers["content-type"] || "")) {
+      throw Error("Unexpected NHentai API response");
+    }
+    return JSON.parse(decoder.decode(r.body));
+  }
+
+  async function catalogue(path, params) {
+    const result = await api(path, params);
+    const rows = path === "galleries/popular" ? result : result.result;
+    if (!Array.isArray(rows) || rows.length > 200) throw Error("Invalid NHentai catalogue");
+    return {
+      mangas: rows.filter(x => x && !x.blacklisted && validId(x.id)).map(x => ({
+        title: x.english_title || x.japanese_title || String(x.id), url: String(x.id),
+      })),
+      hasNextPage: path !== "galleries/popular" && params.page < result.num_pages,
+    };
+  }
+
+  async function chapter(manga) {
+    if (!validId(manga.url)) throw Error("Invalid NHentai gallery ID");
+    gallery = undefined;
+    const data = await api("galleries/" + manga.url);
+    if (String(data.id) !== manga.url || !validId(data.media_id) ||
+        !Number.isInteger(data.num_pages) || data.num_pages < 1 || data.num_pages > 1000 ||
+        !Array.isArray(data.pages) || data.pages.length !== data.num_pages) {
+      throw Error("Invalid or incomplete NHentai gallery");
+    }
+    gallery = data;
+    return { chapters: [{ name: "Gallery (" + data.num_pages + " pages)",
+                          url: manga.url, credit: data.scanlator || "" }] };
+  }
+
+  async function pages(chapter) {
+    if (!gallery || String(gallery.id) !== chapter.url) throw Error("Open an NHentai gallery first");
+    if (!cdn) {
+      const config = await api("cdn");
+      if (!Array.isArray(config.image_servers)) throw Error("Invalid NHentai CDN configuration");
+      cdn = config.image_servers.find(x => typeof x === "string" && imageOrigin.test(x));
+      if (!cdn) throw Error("No recognized NHentai image server");
+    }
+    const ordered = [...gallery.pages].sort((a, b) => a.number - b.number);
+    return ordered.map((page, i) => {
+      if (page.number !== i + 1 || typeof page.path !== "string") {
+        throw Error("Invalid NHentai image order");
+      }
+      const url = new URL(page.path, cdn + "/");
+      const dir = "/galleries/" + gallery.media_id + "/";
+      if (!imageOrigin.test(url.origin) || url.username || url.password ||
+          !url.pathname.startsWith(dir) || url.search || url.hash ||
+          !/^[1-9][0-9]*\.(?:jpe?g|png|webp)$/i.test(url.pathname.slice(dir.length))) {
+        throw Error("Unsupported NHentai image path");
+      }
+      return { imageUrl: url.href };
+    });
+  }
+
+  return {
+    getPopularManga: page => page === 1 ? catalogue("galleries/popular") :
+      { mangas: [], hasNextPage: false },
+    getLatestUpdates: page => catalogue("galleries", { page }),
+    getSearchManga: (page, query) => query.trim() ? catalogue("search", { page, query }) :
+      { mangas: [], hasNextPage: false },
+    getFilterList: () => [],
+    fetchMangaUpdate: chapter,
+    getPageList: pages,
+    async getImage(page) {
+      const r = await fetch(page.imageUrl, "image/*");
+      if (!imageOrigin.test(new URL(r.url).origin)) throw Error("Unexpected NHentai image server");
+      return { isSuccessful: r.status === 200, code: r.status, bytes: () => r.body };
+    },
+  };
+}};

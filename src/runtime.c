@@ -11,7 +11,7 @@
 #else
 #include <time.h>
 #endif
-struct Runtime{JSRuntime *rt;JSContext *ctx;atomic_bool cancel;atomic_bool *external_cancel;NetBudget net;uint64_t deadline;CURL *connection;};
+struct Runtime{JSRuntime *rt;JSContext *ctx;atomic_bool cancel;atomic_bool *external_cancel;NetBudget net;uint64_t deadline;CURL *connection;bool discard_timers;};
 typedef union { size_t size; max_align_t align; } AllocHeader;
 static void *jm(void *o,size_t n){(void)o;if(n>SIZE_MAX-sizeof(AllocHeader))return NULL;AllocHeader *h=malloc(sizeof(*h)+n);if(!h)return NULL;h->size=n;return h+1;}
 static void *jc(void *o,size_t n,size_t s){if(s&&n>SIZE_MAX/s)return NULL;void *p=jm(o,n*s);if(p)memset(p,0,n*s);return p;}
@@ -91,7 +91,21 @@ done:
  for(unsigned i=0;i<32;i++){if(h[i].key)JS_FreeCString(c,h[i].key);if(h[i].value)JS_FreeCString(c,h[i].value);}
  if(url)JS_FreeCString(c,url);if(method)JS_FreeCString(c,method);JS_FreeValue(c,bodybuf);net_free(&response);return result;
 }
-static void begin(Runtime *r){JS_RunGC(r->rt);trace(r,"begin",0);atomic_store(&r->cancel,false);r->deadline=net_now()+45000;r->net=(NetBudget){r->external_cancel?r->external_cancel:&r->cancel,r->deadline,0,0,&r->connection};}
+static void begin(Runtime *r){
+ JS_RunGC(r->rt);trace(r,"begin",0);atomic_store(&r->cancel,false);
+ r->deadline=net_now()+45000;
+ r->net=(NetBudget){r->external_cancel?r->external_cancel:&r->cancel,r->deadline,0,0,&r->connection};
+ if(r->discard_timers){
+  // A cancelled paced request must not run when a later action pumps timers.
+  JSContext *c=r->ctx;
+  JSValue global=JS_GetGlobalObject(c),discard=JS_GetPropertyStr(c,global,"__discardTimers");
+  JSValue result=JS_Call(c,discard,global,0,NULL);
+  bool failed=JS_IsException(result);
+  if(failed)JS_FreeValue(c,JS_GetException(c));
+  JS_FreeValue(c,result);JS_FreeValue(c,discard);JS_FreeValue(c,global);
+  r->discard_timers=failed;
+ }
+}
 static JSValue call(Runtime *r,const char *name,int argc,JSValue *args,char err[256]){
  JSContext *c=r->ctx;JSValue global=JS_GetGlobalObject(c),fn=JS_GetPropertyStr(c,global,name);JSValue p=JS_Call(c,fn,global,argc,args);JS_FreeValue(c,fn);JS_FreeValue(c,global);
  for(int i=0;i<argc;i++)JS_FreeValue(c,args[i]);
@@ -103,7 +117,9 @@ static JSValue call(Runtime *r,const char *name,int argc,JSValue *args,char err[
   if(n==0){JSValue g=JS_GetGlobalObject(c),f=JS_GetPropertyStr(c,g,"__stepTimers"),v=JS_Call(c,f,g,0,NULL);JS_FreeValue(c,f);JS_FreeValue(c,g);int32_t ms=-1;if(JS_IsException(v)){exception(c,err);goto fail;}JS_ToInt32(c,&ms,v);JS_FreeValue(c,v);if(ms<0){snprintf(err,256,"unfinished promise");goto fail;}if(ms>0)delay(ms>20?20:ms);}
  }
  if(JS_PromiseState(c,p)==JS_PROMISE_REJECTED){JSValue e=JS_PromiseResult(c,p);errval(c,e,err);JS_FreeValue(c,e);goto fail;}
- if(JS_PromiseState(c,p)==JS_PROMISE_PENDING){snprintf(err,256,"JavaScript operation cancelled or expired");goto fail;}
+ if(JS_PromiseState(c,p)==JS_PROMISE_PENDING){
+  r->discard_timers=true;snprintf(err,256,"JavaScript operation cancelled or expired");goto fail;
+ }
  if(JS_PromiseState(c,p)==JS_PROMISE_FULFILLED){JSValue v=JS_PromiseResult(c,p);JS_FreeValue(c,p);return v;}
  return p;
 fail:JS_FreeValue(c,p);return JS_EXCEPTION;

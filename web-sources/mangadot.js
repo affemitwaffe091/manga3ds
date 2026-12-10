@@ -3,13 +3,21 @@
 globalThis.__tsuyoushi={create(host,meta){
  const base=new URL(meta.baseUrl).origin;
  if(base!=="https://mangadot.net")throw Error("Invalid MangaDot origin");
- const id=x=>{if(!/^[1-9][0-9]{0,11}$/.test(String(x)))throw Error("Invalid ID");return String(x);};
+ const validId=x=>/^[1-9][0-9]{0,11}$/.test(String(x));
+ const id=x=>{if(!validId(x))throw Error("Invalid ID");return String(x);};
  let last=0;
- async function data(path,params,route){
+ async function request(path,params,accept){
   const wait=350-(Date.now()-last);if(wait>0)await new Promise(r=>setTimeout(r,wait));
   const u=new URL(path,base);for(const [k,v] of Object.entries(params||{}))u.searchParams.set(k,String(v));
-  last=Date.now();const r=await host.fetch(u.href,{method:"GET",headers:{Accept:"text/html"}});
+  last=Date.now();
+  const r=await host.fetch(u.href,{method:"GET",headers:{Accept:accept}});
+  if(r.headers["cf-mitigated"]==="challenge")throw Error("MangaDot browser challenge");
   if(r.status!==200)throw Error("MangaDot HTTP "+r.status);
+  if(new URL(r.url).origin!==base)throw Error("Unexpected MangaDot origin");
+  return r;
+ }
+ async function data(path,params,route){
+  const r=await request(path,params,"text/html");
   const html=new TextDecoder().decode(r.body);
   const m=/streamController\.enqueue\(("(?:\\.|[^"\\])*")\)/.exec(html);
   if(!m)throw Error("MangaDot loader missing");
@@ -43,12 +51,41 @@ globalThis.__tsuyoushi={create(host,meta){
   if(p.pagination?.next_cursor)cursors[key+(page+1)]=p.pagination.next_cursor;
   return {mangas:p.manga_list.filter(x=>x.content_rating==="safe"&&!x.is_adult).map(x=>({title:x.title,url:id(x.id)})),hasNextPage:!!p.pagination?.next_cursor};
  }
+ function chapterRows(rows){
+  const seen=new Set(), chapters=[];
+  for(const row of rows){
+   if(row?.language!=="en"||row.source!=="user"||!(row.page_count>0)||
+      !validId(row.id)||seen.has(id(row.id)))continue;
+   seen.add(id(row.id));
+   const groups=Array.isArray(row.groups)?row.groups.map(g=>g?.name).filter(Boolean):[];
+   chapters.push({
+    name:("Ch. "+row.chapter_number+" "+(row.chapter_title||"")).trim(),
+    url:id(row.id),
+    credit:groups.join(", ")||row.group_name||row.scanlator_name||"",
+   });
+  }
+  return chapters;
+ }
  async function chapters(m){
-  const d=await data("/manga/"+id(m.url),{},"pages/MangaDetailPage");
+  const path="/manga/"+id(m.url);
+  const d=await data(path,{},"pages/MangaDetailPage");
   const info=d.field("mangaData"),head=d.field("chapterHead");
   if(info.manga?.content_rating!=="safe"||info.manga?.is_adult)throw Error("Title not safe-rated");
   if(!Array.isArray(head.rows))throw Error("Chapter preview unavailable");
-  return {chapters:head.rows.filter(x=>x.language==="en"&&x.source==="user"&&x.page_count>0).map(x=>({name:"Ch. "+x.chapter_number+" "+(x.chapter_title||""),url:id(x.id),credit:(x.groups||[]).map(g=>g.name).join(", ")||x.group_name||""})),more:!head.complete};
+  if(head.complete===true)return {chapters:chapterRows(head.rows)};
+
+  // The public English chapter endpoint returns the whole upload list.
+  // Keep the already loaded preview if the separate metadata request fails.
+  try{
+   const r=await request("/api"+path+"/chapters/list",{lang:"en"},"application/json");
+   if(!/^application\/json\b/i.test(r.headers["content-type"]||""))throw Error("Unexpected chapter response");
+   const rows=JSON.parse(new TextDecoder().decode(r.body));
+   if(!Array.isArray(rows)||(!rows.length&&chapterRows(head.rows).length))throw Error("Invalid chapter list");
+   const result=chapterRows(rows);
+   return {chapters:result.slice(0,10000),more:result.length>10000};
+  }catch{
+   return {chapters:chapterRows(head.rows),more:true};
+  }
  }
  async function pages(ch){
   const d=await data("/chapter/"+id(ch.url),{source:"user"},"pages/ChapterReaderPage");

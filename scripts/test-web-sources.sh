@@ -20,10 +20,24 @@ JSON
 printf '// replacement\n' >build/web-loader-fixture/mangadex.js
 printf '// other adapter\n' >build/web-loader-fixture/other.js
 build/web-source-loader-test
-if [ "${1:-}" = "--live" ]; then
+if [ "${1:-}" = "--live" ] || [ "${1:-}" = "--fixture" ]; then
  for test in web-source-test web-source-matrix-test; do
   cc -std=gnu11 -O2 -D_GNU_SOURCE -Ideps/quickjs -Ibuild $HOST_JANSSON_CFLAGS $HOST_IMAGE_CFLAGS "tests/$test.c" src/web_sources.c src/runtime.c src/urlhost.c src/net.c src/image.c deps/quickjs/quickjs.c deps/quickjs/libregexp.c deps/quickjs/libunicode.c deps/quickjs/dtoa.c $HOST_JANSSON_LIBS $HOST_IMAGE_LIBS -lcurl -lz -lm -pthread -o "build/$test"
  done
- build/web-source-test
- for id in atsu mangadot comix; do build/web-source-matrix-test "$id"; done
+ if [ "$1" = "--fixture" ]; then
+  mkdir -p build/web-source-fixture
+  for id in nhentai toonily; do
+   cat tests/web-source-fixture.js "web-sources/$id.js" > "build/web-source-fixture/$id.js"
+   build/web-source-matrix-test "$id" --fixture
+  done
+ else
+  shift
+  [ "$#" -gt 0 ] || set -- mangadex atsu mangadot comix nhentai mgeko toonily mangafire
+  for id do
+   case "$id" in
+    mangadex) build/web-source-test ;;
+    *) build/web-source-matrix-test "$id" ;;
+   esac
+  done
+ fi
 fi

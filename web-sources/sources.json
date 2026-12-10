@@ -26,7 +26,7 @@
     "lang": "en",
     "enabled": true,
     "status": "partial",
-    "detail": "Catalogue and chapter preview; signed delivery unsupported"
+    "detail": "Catalogue and chapter list; signed reader unavailable"
   },
   {
     "abi": 1,
@@ -36,7 +36,7 @@
     "lang": "en",
     "enabled": true,
     "status": "catalogue",
-    "detail": "Public homepage catalogue only; local search"
+    "detail": "Homepage catalogue, local search and public title details"
   },
   {
     "abi": 1,
@@ -46,7 +46,7 @@
     "lang": "en",
     "enabled": true,
     "status": "blocked",
-    "detail": "HTTP 403 browser challenge"
+    "detail": "HTTP 403 Cloudflare challenge; no supported API found"
   },
   {
     "abi": 1,
@@ -55,8 +55,9 @@
     "baseUrl": "https://toonily.com",
     "lang": "en",
     "enabled": true,
-    "status": "blocked",
-    "detail": "HTTP 403 browser challenge"
+    "status": "partial",
+    "detail": "Public HTML, local search; reader verification pending",
+    "adult": true
   },
   {
     "abi": 1,
@@ -66,7 +67,7 @@
     "lang": "en",
     "enabled": true,
     "status": "blocked",
-    "detail": "Browser-only shell; reader unavailable"
+    "detail": "Browser frontend; API requires a site token"
   },
   {
     "abi": 1,
@@ -75,7 +76,8 @@
     "baseUrl": "https://nhentai.net",
     "lang": "en",
     "enabled": true,
-    "status": "blocked",
-    "detail": "18+ source; HTTP 403; not implemented"
+    "status": "partial",
+    "detail": "Official v2 API; reader verification pending",
+    "adult": true
   }
 ]

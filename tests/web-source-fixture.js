@@ -1,0 +1,68 @@
+/* Synthetic, non-adult data. All HTTP calls during this test are intercepted. */
+const fixtureImage = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 80, 72, 88, 0, 0, 1, 196, 1, 33, 98, 95, 138, 253, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]);
+
+__nativeFetch = (url, method, headers) => {
+  const request = new URL(url);
+  if (request.origin === "https://toonily.com" || request.origin === "https://data.tnlycdn.com") {
+    if (method !== "GET") throw Error("Unexpected Toonily fixture request method");
+    return toonilyFixture(request);
+  }
+  if (method !== "GET" || !headers["User-Agent"]?.startsWith("Manga3DS/")) {
+    throw Error("Unexpected request method or user agent");
+  }
+  const gallery = { id: 21, media_id: "31", english_title: "Manga3DS fixture" };
+  const path = request.pathname;
+  let json;
+  let status = 200;
+  if (request.origin === "https://i1.nhentai.net" && path === "/galleries/31/1.png") {
+    return { status, url, headers: {}, body: fixtureImage };
+  }
+  if (request.origin !== "https://nhentai.net") throw Error("Unexpected origin");
+  if (path === "/api/v2/galleries/popular") json = [gallery];
+  else if (path === "/api/v2/galleries" || path === "/api/v2/search") {
+    json = { result: [gallery], num_pages: 2 };
+    if (request.searchParams.get("query") === "rate-limit") {
+      status = 429;
+      json = { detail: "Rate limit test" };
+    }
+  } else if (path === "/api/v2/galleries/21") {
+    json = {
+      ...gallery, num_pages: 2, scanlator: "Fixture creator",
+      pages: [{ number: 2, path: "galleries/31/2.png" },
+              { number: 1, path: "/galleries/31/1.png" }],
+    };
+  } else if (path === "/api/v2/cdn") json = { image_servers: ["https://i1.nhentai.net"] };
+  else throw Error("Unexpected fixture request");
+  return {
+    status, url, headers: { "content-type": "application/json", "retry-after": "60" },
+    body: new TextEncoder().encode(JSON.stringify(json)),
+  };
+};
+
+let toonilyHomeRequests = 0;
+function toonilyFixture(request) {
+  if (request.pathname === "/" && ++toonilyHomeRequests > 1) {
+    throw Error("Cancelled Toonily request resumed");
+  }
+  const title = "/serie/a-dream-escape-82a3f797/";
+  const chapter = title + "chapter-1/";
+  if (request.origin === "https://data.tnlycdn.com") {
+    if (request.pathname !== "/fixture/1.png") throw Error("Unexpected Toonily fixture image");
+    return { status: 200, url: request.href, headers: {}, body: fixtureImage };
+  }
+
+  let body;
+  if (request.pathname === "/" || request.pathname === "/webtoons/") {
+    body = '<div class="page-item-detail"><div class="post-title">' +
+           '<a href="' + title + '">A Dream Escape (synthetic title)</a></div></div>';
+  } else if (request.pathname === title) {
+    body = '<div class="listing-chapters_wrap"><ul><li class="wp-manga-chapter">' +
+           '<a href="' + chapter + '">Chapter 1</a></li></ul></div>';
+  } else if (request.pathname === chapter) {
+    body = '<div class="reading-content">' +
+           '<div class="page-break"><img class="wp-manga-chapter-img" src="https://data.tnlycdn.com/fixture/1.png"></div>' +
+           '<div class="page-break"><img class="wp-manga-chapter-img" src="https://data.tnlycdn.com/fixture/2.png"></div></div>';
+  } else throw Error("Unexpected Toonily fixture request");
+  return { status: 200, url: request.href, headers: { "content-type": "text/html" },
+           body: new TextEncoder().encode(body) };
+}

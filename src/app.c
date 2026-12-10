@@ -168,6 +168,14 @@ static void maybe_prefetch(void){
  manga_image_free(&prefetched);open_page(index,true);
 }
 static void reload(void){replace(&installed,store_list(MANGA_STORE));}
+static void reload_web_sources(const char *msg){
+ char err[256]={0};
+ replace(&webSources,web_sources_list(WEB_SOURCE_SD,WEB_SOURCE_ROM,includeAdult,err));
+ selected=0;note(*err?err:msg);
+}
+static bool content_settings_screen(void){
+ return screen==WEB_SOURCES||(screen==REGISTRY&&keiRegistry);
+}
 static void apply_filter(void){
  filteredCount=0;size_t i;json_t *e;
  json_array_foreach(registry,i,e)if(filteredCount<3000&&(!keiRegistry||kei_entry_visible(e,includeAdult))&&(!*filter||strcasestr(str(e,"name"),filter)||strcasestr(str(e,"lang"),filter)))filtered[filteredCount++]=i;
@@ -189,11 +197,12 @@ static void draw_menu(void){
  printf("Manga3DS | %s\n",w.newer?"N3DS":"O3DS");
  puts("---------------------------------------");
  const char *names[]={"Sources","Extension registry","Manga catalogue","Chapters","Pages","Reader","APK conversion probe","Converted APK catalogue","Web sources"};
- if(screen==REGISTRY&&keiRegistry&&contentPrompt){
-  puts("Content settings\n\n18+ content is hidden by default.\nEnable mixed and NSFW extensions?\n\nA: enable until disabled\nB: keep safe-only list");
+ if(content_settings_screen()&&contentPrompt){
+  puts("Content settings\n\nEnable 18+ web and APK sources?\nConfirm only if you meet the site's\nage requirements.\n\nA: confirm and enable\nB: keep safe-only list");
   return;
  }
- printf("%s",names[screen]);if(screen==CATALOG)printf(" | %s %u",mode,sourcePage);puts("");
+ const char *summary=screen==CHAPTERS?str(chapters,"summary"):"";
+ printf("%s",*summary?"Title details":names[screen]);if(screen==CATALOG)printf(" | %s %u",mode,sourcePage);puts("");
  if(screen==KEI_RESULT){
   json_t *variants=json_object_get(keiResult,"sources");
   if(json_is_array(variants)){
@@ -229,14 +238,23 @@ static void draw_menu(void){
   if(*chapterCredit){char credit[40];safe_text(credit,sizeof credit,chapterCredit);printf("\x1b[22;0HGroup: %.31s",credit);}
   printf("\x1b[24;0H%s  L/R: page X/Y: zoom\nA: rotate SELECT: wide\nZL: fit ZR: direction B: back",rtl?"RTL":"LTR");
  }else{
-  if(screen==REGISTRY&&keiRegistry)printf("NSFW: %s | Y: content settings\n",includeAdult?"ON":"OFF");
+  if(content_settings_screen())printf("NSFW: %s | Y: content settings\n",includeAdult?"ON":"OFF");
   unsigned n=count(),start=selected>9?selected-9:0;
-  if(n)printf("%u / %u\n",selected+1,n);else puts("No entries");
+  if(n)printf("%u / %u\n",selected+1,n);
+  else if(*summary){
+   char title[41],safe[421];
+   safe_text(title,sizeof title,str(json_array_get(items(catalog),titleIndex),"name"));
+   safe_text(safe,sizeof safe,summary);
+   printf("%s\n\n%s\n",title,safe);
+  }
+  else puts("No entries");
   for(unsigned i=start;i<n&&i<start+11;i++){
    char name[34];const char *s=screen==SOURCES&&i==0?"Web sources":screen==SOURCES&&i==1?"Dark Legacy Comics (built-in)":screen==SOURCES&&i==2?"Keiyoushi APKs (experimental)":screen==SOURCES&&i==3?"Legacy Tsuyoushi registry":str(entry(i),screen==KEI_CATALOG?"title":"name");
    int warning=screen==REGISTRY&&keiRegistry?(int)json_integer_value(json_object_get(entry(i),"warning")):KEI_SAFE;
    const char *tag=warning==KEI_NSFW?"[18+] ":warning==KEI_MIXED?"[Mix] ":"";
-   if(screen==WEB_SOURCES){const char *state=str(entry(i),"status");if(!strcmp(state,"blocked"))tag="[--] ";else if(!strcmp(state,"partial"))tag="[~] ";else if(!strcmp(state,"catalogue"))tag="[List] ";}
+   if(screen==WEB_SOURCES){const char *state=str(entry(i),"status");if(!strcmp(state,"blocked"))tag="[--] ";else if(!strcmp(state,"partial"))tag="[~] ";else if(!strcmp(state,"catalogue"))tag="[List] ";
+    if(json_is_true(json_object_get(entry(i),"adult")))tag=!strcmp(state,"partial")?"[18+~] ":"[18+] ";
+   }
    safe_text(name,sizeof name-strlen(tag),s);printf("%c %s%s\n",i==selected?'>':' ',tag,name);
   }
   if(screen==SOURCES)puts("A: open | Y: remove installed");
@@ -247,6 +265,7 @@ static void draw_menu(void){
   else if(screen==REGISTRY)puts(keiRegistry?"A: convert probe | X: filter | B: back":"A: install | X: filter | B: back");
   else if(screen==CATALOG)puts("A: open | X: search | Y: latest\nL/R: catalogue page");
   else if(screen==KEI_CATALOG)puts(json_is_true(json_object_get(keiResult,"readerSupported"))?"A: chapters | B: back\nOriginal APK output":"Original APK output | B: back\nRead-only catalogue probe");
+  else if(*summary&&!n)puts("\nB: catalogue");
   else puts("A: open | B: back");
   if(screen==CHAPTERS&&*str(entry(selected),"credit")){char c[513];safe_text(c,sizeof c,str(entry(selected),"credit"));printf("Group: %.120s\n",c);}
   else if(screen==PAGES&&*chapterCredit){char c[513];safe_text(c,sizeof c,chapterCredit);printf("Group: %.120s\n",c);}
@@ -343,7 +362,9 @@ static void complete(void){
  case OPEN_WEB_SOURCE:case OPEN_SOURCE:webReading=w.action==OPEN_WEB_SOURCE;keiReading=false;/* fall through */
  case LOAD_CATALOG:replace(&catalog,w.result);w.result=NULL;screen=CATALOG;selected=0;note("");break;
  case LOAD_KEI_CHAPTERS:keiReading=true;/* fall through */
- case LOAD_CHAPTERS:replace(&chapters,w.result);w.result=NULL;screen=CHAPTERS;selected=0;note(json_is_true(json_object_get(chapters,"more"))?"Partial chapter list":"");break;
+ case LOAD_CHAPTERS:
+  replace(&chapters,w.result);w.result=NULL;screen=CHAPTERS;selected=0;
+  note(json_is_true(json_object_get(chapters,"more"))?"Partial chapter list":str(chapters,"notice"));break;
  case LOAD_KEI_PAGES:case LOAD_PAGES:clear_prefetch();pageSelectionTime=net_now();replace(&pages,w.result);w.result=NULL;screen=PAGES;selected=0;note("");
   if(*chapterKey&&!reader_progress_load(PROGRESS_DIR,chapterKey,json_array_size(items(pages)),&selected)){
    char msg[64];snprintf(msg,sizeof msg,"Saved page %u - A to resume",selected+1);note(msg);
@@ -367,12 +388,16 @@ static void back(void){
 static void input(u32 down,u32 held){
  if(busy&&!(prefetching&&(screen==READING||screen==PAGES))){if(down&KEY_B){atomic_store(&w.cancel,true);note("Cancelling...");}return;}
  if(prefetching&&(down&KEY_B)){atomic_store(&w.cancel,true);back();return;}
- if(screen==REGISTRY&&keiRegistry&&contentPrompt){
+ if(content_settings_screen()&&contentPrompt){
   if(down&KEY_B){contentPrompt=false;note("Safe-only list retained");}
   else if(down&KEY_A){
    contentPrompt=false;
    if(content_preference_save(CONTENT_PREF,true))note("Cannot save preference; safe-only");
-   else{includeAdult=true;apply_filter();note("18+ sources enabled until disabled");}
+   else{
+    includeAdult=true;
+    if(screen==WEB_SOURCES)reload_web_sources("18+ sources enabled until disabled");
+    else{apply_filter();note("18+ sources enabled until disabled");}
+   }
   }
   return;
  }
@@ -411,16 +436,20 @@ static void input(u32 down,u32 held){
  if((down&KEY_DOWN)&&selected+1<n){selected++;dirty=true;}
  if((down&KEY_UP)&&selected){selected--;dirty=true;}
  if(screen!=CATALOG){if((down&KEY_R)&&n){selected=selected+10<n?selected+10:n-1;dirty=true;}if(down&KEY_L){selected=selected>10?selected-10:0;dirty=true;}}
- if(screen==REGISTRY&&keiRegistry&&(down&KEY_Y)){
+ if(content_settings_screen()&&(down&KEY_Y)){
   if(includeAdult){
    if(content_preference_save(CONTENT_PREF,false))note("Cannot disable: SD write failed");
-   else{includeAdult=false;apply_filter();note("Mixed and NSFW sources hidden");}
+   else{
+    includeAdult=false;
+    if(screen==WEB_SOURCES)reload_web_sources("18+ sources hidden");
+    else{apply_filter();note("Mixed and NSFW sources hidden");}
+   }
   }
   else{contentPrompt=true;dirty=true;}
   return;
  }
  if(screen==REGISTRY&&(down&KEY_X)){if(keyboard(filter,sizeof filter)){apply_filter();note("Filtered registry");}dirty=true;return;}
- if(screen==WEB_SOURCES&&(down&KEY_X)){char err[256]={0};replace(&webSources,web_sources_list(WEB_SOURCE_SD,WEB_SOURCE_ROM,err));selected=0;note(*err?err:"Web source list reloaded");return;}
+ if(screen==WEB_SOURCES&&(down&KEY_X)){reload_web_sources("Web source list reloaded");return;}
  if(screen==SOURCES&&(down&KEY_Y)&&selected>=4){if(!store_remove(MANGA_STORE,entry(selected))){reload();selected=0;note("Extension removed");}else note("Remove failed");return;}
  if(screen==CATALOG){
   if(down&KEY_X){if(keyboard(query,sizeof query)){strcpy(mode,"search");sourcePage=1;submit(LOAD_CATALOG,0,NULL);}dirty=true;return;}
@@ -434,7 +463,7 @@ static void input(u32 down,u32 held){
  }
  if(!(down&KEY_A)||!n)return;
  if(screen==SOURCES){
-  if(selected==0){char err[256]={0};replace(&webSources,web_sources_list(WEB_SOURCE_SD,WEB_SOURCE_ROM,err));screen=WEB_SOURCES;selected=0;note(*err?err:"Choose a web source");return;}
+  if(selected==0){screen=WEB_SOURCES;reload_web_sources("Choose a web source");return;}
   if(selected==2){submit(FETCH_KEI,0,NULL);return;}
   if(selected==3){submit(FETCH_REGISTRY,0,NULL);return;}
   snprintf(sourceKey,sizeof sourceKey,"legacy:%s",selected==1?"builtin-darklegacy":str(entry(selected),"id"));

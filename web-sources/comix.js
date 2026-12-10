@@ -1,31 +1,93 @@
-/* Comix public initial-data catalogue. Secure reader API not implemented. */
-globalThis.__tsuyoushi={create(host,meta){
- const base=new URL(meta.baseUrl).origin;if(base!=="https://comix.li")throw Error("Invalid Comix origin");
- let cached=null;
- async function home(){
-  if(cached)return cached;
-  const r=await host.fetch(base+"/",{method:"GET",headers:{Accept:"text/html"}});
-  if(r.status!==200)throw Error("Comix HTTP "+r.status);
-  const html=new TextDecoder().decode(r.body),m=/<script\b[^>]*\bid="initial-data"[^>]*>([\s\S]*?)<\/script>/.exec(html);
-  if(!m)throw Error("Comix public catalogue unavailable");
-  cached=JSON.parse(m[1]).queries;if(!cached||typeof cached!=="object")throw Error("Invalid Comix catalogue");return cached;
- }
- async function catalogue(page,mode,q){
-  if(page>1)return {mangas:[],hasNextPage:false};
-  const all=await home(),rows=[],seen=new Set();
-  for(const [key,data] of Object.entries(all)){
-   const k=JSON.parse(key);
-   if(k[0]!=="manga")continue;
-   if(mode==="popular"&&(k[1]!=="top"||k[2]?.type!=="trending"))continue;
-   if(mode==="latest"&&(k[1]!=="list"||k[2]?.order?.chapter_updated_at!=="desc"))continue;
-   for(const x of Array.isArray(data)?data:(data?.items||[])){
-    if(x.contentRating!=="safe"||!x.hasChapters||typeof x.title!=="string"||!/^\/title\/[a-zA-Z0-9_-]+$/.test(x.url)||seen.has(x.url))continue;
-    if(mode==="search"&&!([x.title,...(x.altTitles||[])].some(t=>typeof t==="string"&&t.toLowerCase().includes(q.toLowerCase()))))continue;
-    seen.add(x.url);rows.push({title:x.title,url:x.url});
-   }
+/* Comix public server-rendered catalogue and title details. */
+globalThis.__tsuyoushi = { create(host, meta) {
+  const base = new URL(meta.baseUrl).origin;
+  if (base !== "https://comix.li") throw Error("Invalid Comix origin");
+
+  const titlePath = /^\/title\/[a-zA-Z0-9_-]+$/;
+  let homeCache;
+
+  async function initialData(path) {
+    const r = await host.fetch(base + path, { method: "GET", headers: { Accept: "text/html" } });
+    if (r.headers["cf-mitigated"] === "challenge") throw Error("Comix browser challenge");
+    if (r.status !== 200) throw Error("Comix HTTP " + r.status);
+    if (new URL(r.url).origin !== base) throw Error("Unexpected Comix origin");
+    const html = new TextDecoder().decode(r.body);
+    const match = /<script\b[^>]*\bid="initial-data"[^>]*>([\s\S]*?)<\/script>/.exec(html);
+    if (!match) throw Error("Comix public data unavailable");
+    return JSON.parse(match[1]);
   }
-  return {mangas:rows,hasNextPage:false};
- }
- return {getPopularManga:p=>catalogue(p,"popular",""),getLatestUpdates:p=>catalogue(p,"latest",""),getSearchManga:(p,q)=>catalogue(p,"search",q),getFilterList:()=>[],
- fetchMangaUpdate:()=>{throw Error("Comix: catalogue preview only");},getPageList:()=>{throw Error("Comix reader not implemented");},getImage:()=>{throw Error("Comix reader not implemented");}};
+
+  function safeTitle(row) {
+    return row?.contentRating === "safe" && row.hasChapters &&
+      typeof row.title === "string" && typeof row.url === "string" && titlePath.test(row.url);
+  }
+
+  async function home() {
+    if (homeCache) return homeCache;
+    const { queries } = await initialData("/");
+    if (!queries || typeof queries !== "object") throw Error("Invalid Comix catalogue");
+    const rows = [];
+    for (const [key, data] of Object.entries(queries)) {
+      if (!key.startsWith('["manga",')) continue;
+      const [, kind, params] = JSON.parse(key);
+      const titles = Array.isArray(data) ? data : data?.items;
+      if (!Array.isArray(titles)) continue;
+      for (const row of titles) {
+        if (!safeTitle(row)) continue;
+        rows.push({
+          title: row.title, url: row.url,
+          alternate: Array.isArray(row.altTitles) ? row.altTitles.filter(x => typeof x === "string") : [],
+          popular: kind === "top" && params?.type === "trending",
+          latest: kind === "list" && params?.order?.chapter_updated_at === "desc",
+        });
+      }
+    }
+    homeCache = rows;
+    return rows;
+  }
+
+  async function catalogue(page, mode, query) {
+    if (page > 1) return { mangas: [], hasNextPage: false };
+    const seen = new Set();
+    const mangas = [];
+    const lower = query.trim().toLowerCase();
+    for (const row of await home()) {
+      if (seen.has(row.url)) continue;
+      if (mode === "search") {
+        if (![row.title, ...row.alternate].some(t => t.toLowerCase().includes(lower))) continue;
+      } else if (!row[mode]) continue;
+      seen.add(row.url);
+      mangas.push({ title: row.title, url: row.url });
+    }
+    return { mangas, hasNextPage: false };
+  }
+
+  async function title(manga) {
+    if (!titlePath.test(manga.url)) throw Error("Invalid Comix title path");
+    const { queries } = await initialData(manga.url);
+    const row = Object.entries(queries || {}).find(([k, v]) =>
+      k.startsWith('["manga","detail",') && v?.url === manga.url)?.[1];
+    if (!safeTitle(row)) throw Error("Safe-rated Comix title data unavailable");
+    const status = typeof row.status === "string" ? row.status.replace(/_/g, " ") : "";
+    const latest = /^\d+(?:\.\d+)?$/.test(String(row.latestChapter)) ? "Latest listed: " + row.latestChapter : "";
+    const synopsis = typeof row.synopsis === "string" ? row.synopsis : "";
+    return {
+      chapters: [],
+      summary: [
+        [status, latest].filter(Boolean).join(" | "),
+        synopsis.replace(/\s+/g, " ").trim(),
+      ].filter(Boolean).join(". ") || manga.title,
+      notice: "Chapter access uses Comix's signed API.",
+    };
+  }
+
+  return {
+    getPopularManga: page => catalogue(page, "popular", ""),
+    getLatestUpdates: page => catalogue(page, "latest", ""),
+    getSearchManga: (page, query) => catalogue(page, "search", query),
+    getFilterList: () => [],
+    fetchMangaUpdate: title,
+    getPageList: () => { throw Error("Comix reader unavailable"); },
+    getImage: () => { throw Error("Comix reader unavailable"); },
+  };
 }};
