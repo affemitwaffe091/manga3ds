@@ -204,11 +204,19 @@ A temporary SD adapter selected the official test title and chapter. It
 used the bundled adapter's network and image code unchanged. These
 timings are from a single Wi-Fi test run.
 
+A second console test used the bundled adapter and Nintendo keyboard.
+The live catalogue took 1.36 seconds, the `official te` query took
+0.65 seconds, and the chapter and page lists took 2.65 and 1.04
+seconds. The official page fetched and decoded in 1.05 seconds.
+SELECT switched the display to 800 pixels, and A rotated the page
+in the GPU reader.
+
 To reproduce, open MangaDex, search for `Official "Test" Manga`, and
 select English chapter 69, `testing img quality`. The host command
 `scripts/test-web-sources.sh --live mangadex` locates this chapter by
-ID and confirms the same 960×1378 page from a 324,010-byte download. MangaDex's adapter preserves
-the full base URL from the API and tries the official Data Saver image
+ID and confirms the same 960×1378 page from a 324,010-byte download.
+MangaDex's adapter preserves the full base URL from the API and tries
+the official Data Saver image
 if the original exceeds 4 MiB and the API supplies a matching alternate.
 The DroidDeck fixture verifies that an HTTP 403 never triggers that
 fallback.
