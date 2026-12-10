@@ -12,17 +12,19 @@
 #define TILE 510
 #define TILE_LIMIT 128
 #define TEXTURE_LIMIT (12u*1024u*1024u)
+#define TEXTURE_TOTAL (22u*1024u*1024u)
+#define TEXTURE_SETS 3
 typedef struct { C3D_Tex tex; Tex3DS_SubTexture sub; unsigned x,y,w,h; } Tile;
 typedef struct {
  Tile tiles[TILE_LIMIT];unsigned count,filter_x,filter_y,texture_w,texture_h;
- const uint8_t *key;bool attempted;
+ const uint8_t *key;bool attempted;size_t bytes;
 } TextureSet;
-static TextureSet sets[2];
+static TextureSet sets[TEXTURE_SETS];
 static unsigned target_width;
 static bool initialized,unavailable;
 static C3D_RenderTarget *target;
 static void gpu_log(const char *msg){
- FILE *f=fopen("sdmc:/3ds/manga3ds/reader-gpu.log","a");if(f){fprintf(f,"%s tiles=%u linear=%lu\n",msg,sets[0].count+sets[1].count,(unsigned long)linearSpaceFree());fclose(f);}
+ FILE *f=fopen("sdmc:/3ds/manga3ds/reader-gpu.log","a");if(f){fprintf(f,"%s tiles=%u linear=%lu\n",msg,sets[0].count+sets[1].count+sets[2].count,(unsigned long)linearSpaceFree());fclose(f);}
 }
 static unsigned pow2(unsigned n){unsigned p=8;while(p<n)p*=2;return p;}
 static unsigned morton(unsigned x,unsigned y){
@@ -34,19 +36,21 @@ static void release_tiles(TextureSet *s){
 }
 void reader_gpu_forget(const MangaImage *im){
  if(!im||!im->rgb)return;
- for(unsigned i=0;i<2;i++)if(sets[i].key==im->rgb)release_tiles(&sets[i]);
+ bool released=false;
+ for(unsigned i=0;i<TEXTURE_SETS;i++)if(sets[i].key==im->rgb){release_tiles(&sets[i]);released=true;}
+ if(released)for(unsigned i=0;i<TEXTURE_SETS;i++)if(sets[i].key&&!sets[i].count)release_tiles(&sets[i]);
 }
 void reader_gpu_reset(void){
  if(aptShouldClose())return;
  if(initialized)C3D_FrameSync();
- release_tiles(&sets[0]);release_tiles(&sets[1]);
+ for(unsigned i=0;i<TEXTURE_SETS;i++)release_tiles(&sets[i]);
 }
 void reader_gpu_close(void){
  /* HOME suspension drains the queue and disables Citro3D's VBlank
   * callbacks. Target deletion works in that state and keeps the queued
   * draw's textures live until the target is released. */
  if(target){C3D_RenderTargetDelete(target);target=NULL;target_width=0;}
- release_tiles(&sets[0]);release_tiles(&sets[1]);
+ for(unsigned i=0;i<TEXTURE_SETS;i++)release_tiles(&sets[i]);
  if(initialized){C2D_Fini();C3D_Fini();initialized=false;}
 }
 static bool ensure(unsigned width){
@@ -65,13 +69,14 @@ static bool ensure(unsigned width){
 static unsigned clamp_source(int a,unsigned max){return a<0?0:(unsigned)a>=max?max-1:(unsigned)a;}
 static bool upload(TextureSet *s,const MangaImage *im){
  if(s->attempted)return s->count!=0;
- s->attempted=true;size_t bytes=0;
+ s->attempted=true;size_t bytes=0,other=0;
+ for(unsigned i=0;i<TEXTURE_SETS;i++)if(&sets[i]!=s)other+=sets[i].bytes;
  for(unsigned y=0;y<im->h;y+=TILE)for(unsigned x=0;x<im->w;x+=TILE){
   unsigned w=im->w-x<TILE?im->w-x:TILE,h=im->h-y<TILE?im->h-y:TILE;
   unsigned tw=pow2(w+2),th=pow2(h+2);size_t n=tw*th*2u;
-  if(s->count==TILE_LIMIT||n>TEXTURE_LIMIT-bytes||linearSpaceFree()<n+1024*1024){gpu_log("tile budget failed");goto fail;}
+  if(s->count==TILE_LIMIT||n>TEXTURE_LIMIT-bytes||other+bytes+n>TEXTURE_TOTAL||linearSpaceFree()<n+4*1024*1024){gpu_log("tile budget failed");goto fail;}
   Tile *t=&s->tiles[s->count];if(!C3D_TexInit(&t->tex,tw,th,GPU_RGB565)){gpu_log("texture allocation failed");goto fail;}
-  s->count++;bytes+=n;t->x=x;t->y=y;t->w=w;t->h=h;
+  s->count++;bytes+=n;s->bytes=bytes;t->x=x;t->y=y;t->w=w;t->h=h;
   t->sub=(Tex3DS_SubTexture){w,h,1.f/tw,1.f-1.f/th,(w+1.f)/tw,1.f-(h+1.f)/th};
   uint16_t *dst=t->tex.data;
   /* PICA200's 8x8 Morton tiles, with a one-pixel replicated halo.
@@ -90,12 +95,13 @@ static bool upload(TextureSet *s,const MangaImage *im){
  gpu_log("tile upload succeeded");return s->count!=0;
 fail:release_tiles(s);return false;
 }
-static TextureSet *prepare(const MangaImage *im,const MangaLayout *l,unsigned rotate,TextureSet *keep){
+static TextureSet *prepare(const MangaImage *im,const MangaLayout *l,unsigned rotate,TextureSet *keep,TextureSet *keep2){
  unsigned fx,fy;reader_scale_factors(im,l,rotate,&fx,&fy);
  TextureSet *s=NULL;
- for(unsigned i=0;i<2;i++)if(&sets[i]!=keep&&sets[i].key==im->rgb){s=&sets[i];break;}
- if(!s)for(unsigned i=0;i<2;i++)if(&sets[i]!=keep&&!sets[i].key){s=&sets[i];break;}
- if(!s)s=keep==&sets[0]?&sets[1]:&sets[0];
+ for(unsigned i=0;i<TEXTURE_SETS;i++)if(&sets[i]!=keep&& &sets[i]!=keep2&&sets[i].key==im->rgb){s=&sets[i];break;}
+ if(!s)for(unsigned i=0;i<TEXTURE_SETS;i++)if(&sets[i]!=keep&& &sets[i]!=keep2&&!sets[i].key){s=&sets[i];break;}
+ if(!s)for(unsigned i=0;i<TEXTURE_SETS;i++)if(&sets[i]!=keep&& &sets[i]!=keep2){s=&sets[i];break;}
+ if(!s)return NULL;
  if(s->key==im->rgb&&s->filter_x==fx&&s->filter_y==fy)return s->count?s:NULL;
  release_tiles(s);s->key=im->rgb;s->filter_x=fx;s->filter_y=fy;
  MangaImage reduced={0};const MangaImage *tex=im;
@@ -140,19 +146,26 @@ static int end_frame(unsigned width,uint8_t *fb,bool ok){
 int reader_gpu_draw(const MangaImage *im,MangaView *v,unsigned width,uint8_t *fb){
  if(aptShouldClose()||!im||!im->rgb||!fb||!ensure(width))return -1;
  MangaLayout l;if(manga_view_layout(im,v,width,240,1,&l))return -1;
- TextureSet *s=prepare(im,&l,v->rotate,NULL);
+ TextureSet *s=prepare(im,&l,v->rotate,NULL,NULL);
  if(!s||!begin_frame(width))return -1;
  return end_frame(width,fb,draw_tiles(s,&l,v->rotate,width));
 }
-int reader_gpu_draw_strip(const MangaImage *im,const MangaImage *next,unsigned offset,unsigned width,uint8_t *fb){
+int reader_gpu_draw_strip(const MangaImage *im,const MangaImage *next,const MangaImage *next2,unsigned offset,unsigned width,uint8_t *fb){
  if(aptShouldClose()||!fb||!ensure(width))return -1;
  unsigned span=manga_strip_span(im,width);MangaLayout a,b;
  if(!span||offset>=span||manga_strip_layout(im,width,-(int)offset,&a))return -1;
- TextureSet *s=prepare(im,&a,0,NULL),*t=NULL;
+ TextureSet *s=prepare(im,&a,0,NULL,NULL),*t=NULL;
  if(!s)return -1;
  if(next&&next->rgb){
   if(manga_strip_layout(next,width,(int)(span-offset),&b))return -1;
-  t=prepare(next,&b,0,s);if(!t&&span-offset<240)return -1;
+  t=prepare(next,&b,0,s,NULL);if(!t&&span-offset<240)return -1;
+ }
+ /* Warm the third texture while it is still off screen. Protect the
+  * two drawable pages; a failed speculative allocation is harmless. */
+ if(t&&next2&&next2->rgb){
+  MangaLayout c;
+  if(!manga_strip_layout(next2,width,(int)(span-offset+manga_strip_span(next,width)),&c))
+   prepare(next2,&c,0,s,t);
  }
  if(!begin_frame(width))return -1;
  bool ok=draw_tiles(s,&a,0,width);if(t)ok=draw_tiles(t,&b,0,width)&&ok;

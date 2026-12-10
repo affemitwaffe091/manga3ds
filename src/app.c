@@ -39,10 +39,18 @@ static unsigned webSelection;
 static json_t *catalog,*chapters,*pages;
 static unsigned selected,readerPage,titleIndex,chapterIndex,sourcePage=1;
 static char mode[16]="popular",query[160],message[256];
-static MangaImage current,prefetched,previous;
-static unsigned previousPage,stripOffset,stripCarry;
+static MangaImage current;
+/* Keep one previous and up to two following pages on New 3DS.
+ * The decoded cache is capped independently of the JPEG workspace. */
+#define CACHE_SLOTS 3
+#define CACHE_BUDGET (27u*1024u*1024u)
+typedef struct { MangaImage image; unsigned page; } CachedPage;
+static CachedPage cached[CACHE_SLOTS];
+static unsigned stripOffset,stripCarry;
+static bool progressPending;
+static uint64_t lastMotion;
 static bool stripMode,stripLandEnd;
-static unsigned prefetchedPage,queuedPage;
+static unsigned queuedPage;
 static bool prefetching,prefetchAttempted,queuedTurn;
 static unsigned attemptedPage;
 
@@ -195,54 +203,95 @@ static void request_catalog(const char *requestedMode,unsigned requestedPage,con
  note("Loading... B cancels");atomic_store(&w.ready,true);
 }
 static void free_page(MangaImage *im){reader_gpu_forget(im);manga_image_free(im);}
+static size_t image_bytes(const MangaImage *im){return im->rgb?(size_t)im->w*im->h*3:0;}
+static MangaImage *cache_find(unsigned index){
+ for(unsigned i=0;i<CACHE_SLOTS;i++)if(cached[i].image.rgb&&cached[i].page==index)return &cached[i].image;
+ return NULL;
+}
+static size_t cache_bytes(void){
+ size_t n=image_bytes(&current);
+ for(unsigned i=0;i<CACHE_SLOTS;i++)n+=image_bytes(&cached[i].image);
+ return n;
+}
+static unsigned cache_ahead(void){return stripMode&&w.newer?2:1;}
+static void cache_prune(void){
+ for(unsigned i=0;i<CACHE_SLOTS;i++)if(cached[i].image.rgb){
+  unsigned p=cached[i].page;
+  if((stripMode&&w.newer&&readerPage&&p==readerPage-1)||
+     (p>readerPage&&p-readerPage<=cache_ahead()))continue;
+  free_page(&cached[i].image);
+ }
+}
+static bool cache_put(MangaImage *im,unsigned index){
+ if(!im->rgb)return false;
+ MangaImage *same=cache_find(index);
+ if(same){free_page(same);*same=*im;memset(im,0,sizeof *im);return true;}
+ if(cache_bytes()+image_bytes(im)>CACHE_BUDGET&&readerPage){
+  MangaImage *prev=cache_find(readerPage-1);if(prev)free_page(prev);
+ }
+ if(cache_bytes()+image_bytes(im)>CACHE_BUDGET)return false;
+ for(unsigned i=0;i<CACHE_SLOTS;i++)if(!cached[i].image.rgb){
+  cached[i].page=index;cached[i].image=*im;memset(im,0,sizeof *im);return true;
+ }
+ return false;
+}
+static void save_progress(void){
+ if(!progressPending)return;
+ progressPending=false;
+ if(*chapterKey&&reader_progress_save(PROGRESS_DIR,chapterKey,json_array_size(items(pages)),readerPage))logline("Reading progress save failed");
+}
 static void clear_prefetch(void){
- free_page(&prefetched);prefetchAttempted=false;queuedTurn=false;
+ for(unsigned i=0;i<CACHE_SLOTS;i++)free_page(&cached[i].image);
+ prefetchAttempted=false;queuedTurn=false;
 }
 static void clear_reader(void){
- reader_gpu_reset();clear_prefetch();free_page(&previous);free_page(&current);
+ save_progress();reader_gpu_reset();clear_prefetch();free_page(&current);
  stripOffset=stripCarry=0;stripLandEnd=false;
 }
 static unsigned top_width(void){return wide?800:400;}
-static const MangaImage *strip_next(void){
- return prefetched.rgb&&prefetchedPage==readerPage+1?&prefetched:NULL;
-}
+static const MangaImage *strip_next(void){return cache_find(readerPage+1);}
+static const MangaImage *strip_next2(void){return cache_find(readerPage+2);}
 static void strip_preview(void){
  view=(MangaView){100,0,(int)stripOffset,0,1};
  MangaLayout l;manga_view_layout(&current,&view,top_width(),240,1,&l);
 }
 static void open_page(unsigned index,bool background){
+ bool wasDirty=dirty;
  submit(LOAD_IMAGE,index,NULL);
- if(background){prefetching=true;prefetchAttempted=true;attemptedPage=index;note("Preparing next page...");}
+ if(background){prefetching=true;prefetchAttempted=true;attemptedPage=index;
+  if(stripMode){snprintf(message,sizeof message,"Buffering page %u...",index+1);dirty=wasDirty;bottomPending=true;}
+  else note("Preparing next page...");
+ }
 }
 static void show_image(MangaImage *image,unsigned index){
  MangaImage incoming=*image;memset(image,0,sizeof *image);
  unsigned oldPage=readerPage;bool wasReading=screen==READING&&current.rgb;
- if(stripMode&&wasReading&&index==oldPage+1&&w.newer){
-  free_page(&previous);previous=current;previousPage=oldPage;memset(&current,0,sizeof current);
- }else if(stripMode&&wasReading&&index+1==oldPage){
-  clear_prefetch();prefetched=current;prefetchedPage=oldPage;memset(&current,0,sizeof current);
-  free_page(&previous);
- }else{
-  free_page(&previous);
- }
+ MangaImage outgoing=current;memset(&current,0,sizeof current);
  if(!stripMode)reader_gpu_reset();
- free_page(&current);current=incoming;readerPage=index;screen=READING;
+ current=incoming;readerPage=index;screen=READING;
+ cache_prune();
+ if(stripMode&&wasReading&&((w.newer&&index==oldPage+1)||index+1==oldPage))
+  cache_put(&outgoing,oldPage);
+ free_page(&outgoing);
  if(stripMode){
   unsigned span=manga_strip_span(&current,top_width());
   stripOffset=stripLandEnd?(span>8?span-8:0):(stripCarry<span?stripCarry:0);
   if(!strip_next()&&stripOffset>span-240)stripOffset=span-240;
   strip_preview();
  }else manga_view_start(&current,&view,top_width());
- stripLandEnd=false;stripCarry=0;prefetchAttempted=false;note("");
- if(*chapterKey&&reader_progress_save(PROGRESS_DIR,chapterKey,json_array_size(items(pages)),index))logline("Reading progress save failed");
+ stripLandEnd=false;stripCarry=0;prefetchAttempted=false;
+ progressPending=true;lastMotion=net_now();
+ if(stripMode&&wasReading){message[0]=0;panDirty=true;bottomPending=true;}
+ else note("");
+ if(!stripMode)save_progress();
 }
 static void turn_page(unsigned index){
- if(prefetched.rgb&&prefetchedPage==index){show_image(&prefetched,index);return;}
- if(stripMode&&previous.rgb&&previousPage==index){
-  if(prefetching)atomic_store(&w.cancel,true);
-  show_image(&previous,index);return;
+ MangaImage *hit=cache_find(index);
+ if(hit){
+  /* A fetch for a now-distant page is discarded on completion. */
+  if(prefetching&&(w.index<=index||w.index-index>cache_ahead()))atomic_store(&w.cancel,true);
+  show_image(hit,index);return;
  }
- free_page(&prefetched);
  if(prefetching){
   if(w.index==index&&!atomic_load(&w.cancel)){prefetching=false;note("Loading... B cancels");}
   else {queuedPage=index;queuedTurn=true;atomic_store(&w.cancel,true);note("Loading selected page...");}
@@ -252,11 +301,18 @@ static void turn_page(unsigned index){
 }
 static void maybe_prefetch(void){
  if((!w.newer&&!stripMode)||busy||screen!=READING)return;
- unsigned index=readerPage+1;
- if(index>=json_array_size(items(pages)))return;
- if(prefetched.rgb&&prefetchedPage==index)return;
+ unsigned n=json_array_size(items(pages)),index=readerPage+1;
+ while(index<n&&index-readerPage<=cache_ahead()&&cache_find(index))index++;
+ if(index>=n||index-readerPage>cache_ahead())return;
  if(prefetchAttempted&&attemptedPage==index)return;
- free_page(&prefetched);open_page(index,true);
+ /* Leave room for one maximum decoded page plus decoder scratch.
+  * Evict the backward cache first, never the immediate next page. */
+ size_t reserve=(size_t)manga_image_limit(w.newer).max_pixels*3;
+ if(cache_bytes()+reserve>CACHE_BUDGET&&readerPage){
+  MangaImage *prev=cache_find(readerPage-1);if(prev)free_page(prev);
+ }
+ if(index>readerPage+1&&cache_bytes()+reserve>CACHE_BUDGET)return;
+ open_page(index,true);
 }
 static void toggle_reader_mode(void){
  stripMode=!stripMode;stripCarry=0;stripLandEnd=false;
@@ -268,7 +324,7 @@ static void toggle_reader_mode(void){
    if(stripOffset>span-240)stripOffset=span-240;
    strip_preview();prefetchAttempted=false;
   }else{
-   free_page(&previous);
+   cache_prune();
    view=(MangaView){100,0,(int)stripOffset,0,1};
    MangaLayout l;manga_view_layout(&current,&view,top_width(),240,1,&l);
   }
@@ -344,7 +400,7 @@ static void draw_top(void){
  unsigned width=a==240?b:a,height=a==240?a:b;
  if(screen==READING&&current.rgb){
   if(stripMode){
-   gpuActive=reader_gpu_draw_strip(&current,strip_next(),stripOffset,width,fb)==0;
+   gpuActive=reader_gpu_draw_strip(&current,strip_next(),strip_next2(),stripOffset,width,fb)==0;
    if(!gpuActive&&!aptShouldClose())manga_strip_render(&current,strip_next(),stripOffset,fb,width);
   }else{
    gpuActive=reader_gpu_draw(&current,&view,width,fb)==0;
@@ -415,7 +471,13 @@ static void complete(void){
  }
  if(prefetching){
   prefetching=false;bool cancelled=atomic_load(&w.cancel);
-  if(!w.rc&&!cancelled&&screen==READING&&!queuedTurn&&w.index==readerPage+1){free_page(&prefetched);prefetched=w.image;memset(&w.image,0,sizeof w.image);prefetchedPage=w.index;note("Next page ready");}
+  if(!w.rc&&!cancelled&&screen==READING&&!queuedTurn&&w.index>readerPage&&w.index-readerPage<=cache_ahead()){
+   bool stored=cache_put(&w.image,w.index);manga_image_free(&w.image);
+   if(stored){
+    char info[112];snprintf(info,sizeof info,"Strip buffer page %u: %lu KiB cached",w.index+1,(unsigned long)(cache_bytes()/1024));logline(info);
+    note(cache_find(readerPage+1)&&cache_find(readerPage+2)?"Two pages ready":"Next page ready");
+   }else note("Page buffer full");
+  }
   else {manga_image_free(&w.image);if(screen==READING)note(w.rc&&!cancelled?w.error:"");}
   if(queuedTurn&&screen==READING){unsigned index=queuedPage;queuedTurn=false;open_page(index,false);}
   queuedTurn=false;return;
@@ -448,7 +510,7 @@ static void complete(void){
  }
  case LOAD_IMAGE:
   if(screen!=READING)view=(MangaView){100,0,0,0,1};
-  clear_prefetch();show_image(&w.image,w.index);break;
+  show_image(&w.image,w.index);break;
  }
  dirty=true;
 }
@@ -604,6 +666,8 @@ int main(void){
   if(thread&&!aptShouldClose()){complete();if(!busy&&deferredDown){down|=deferredDown;held|=deferredHeld;deferredDown=0;}input(down,held);}
   if(aptShouldClose())break;
   if(thread){maybe_prefetch();maybe_cover();}
+  if(panDirty)lastMotion=net_now();
+  if(progressPending&&screen==READING&&!panDirty&&net_now()-lastMotion>=500)save_progress();
   /* Top screen can present at every VBlank; its bottom-screen
    * minimap is refreshed at 15 Hz while panning and once at rest. */
   uint64_t now=net_now();
@@ -624,7 +688,7 @@ int main(void){
  }
  if(aptShouldClose())logline("APT requested close");
  if(thread){atomic_store(&w.cancel,true);atomic_store(&w.stop,true);if(R_FAILED(threadJoin(thread,20000000000ULL))){logline("Worker shutdown timeout; exiting process");svcExitProcess();}threadFree(thread);}
- reader_gpu_close();covers_clear();clear_prefetch();manga_image_free(&previous);manga_image_free(&current);manga_image_free(&w.image);
+ save_progress();reader_gpu_close();covers_clear();clear_prefetch();manga_image_free(&current);manga_image_free(&w.image);
  json_decref(webSources);json_decref(w.result);json_decref(w.meta);json_decref(catalog);json_decref(chapters);json_decref(pages);
  if(net)net_exit();if(soc)socExit();free(sock);if(rom)romfsExit();
  gfxExit();logline("Clean exit");return 0;

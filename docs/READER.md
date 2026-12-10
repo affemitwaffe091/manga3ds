@@ -251,3 +251,20 @@ Host viewport regression verifies the two-page seam at both widths and
 padding for short images. UI and prefilter regressions passed.
 Old 3DS hardware, extreme page sizes and all sources were not separately
 tested in this iteration.
+
+## Rolling strip look-ahead (2026-12-10)
+
+New 3DS Strip mode retains up to two decoded future pages and one
+previous page, under a 27 MiB decoded-image budget (including the current
+page). The backward cache is evicted first when reserving room for the
+next decode. Old 3DS and Page mode keep a single future page. GPU storage
+is limited to three texture sets, 22 MiB total, 12 MiB per set, with at
+least 4 MiB of linear memory reserved. The third texture is prepared
+off-screen when possible, without replacing the current or next
+drawable page. A speculative texture allocation failure is nonfatal.
+The reader still pauses at the end of the buffered strip if the
+connection cannot replenish it fast enough.
+
+Strip page crossings defer progress writes until 500 ms without motion
+or until leaving the reader / closing the application. This removes
+synchronous progress writes from consecutive scrolling transitions.
