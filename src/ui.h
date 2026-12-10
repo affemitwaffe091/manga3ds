@@ -11,6 +11,7 @@ typedef struct {
  MangaImage *image; MangaView *view;
  const MangaImage *(*cover)(unsigned);
 } MangaUI;
+unsigned ui_source_move(unsigned selected,unsigned count,int dx,int dy);
 unsigned ui_columns(const MangaUI *u);
 unsigned ui_bottom_start(const MangaUI *u);
 int ui_touch(const MangaUI *u,int x,int y);

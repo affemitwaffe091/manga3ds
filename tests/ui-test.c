@@ -20,6 +20,16 @@ int main(void){
  assert(unequal>100); /* Real subpixel font detail, not a doubled 400px canvas. */
  assert(ui_touch(&u,10,40)==0);assert(ui_touch(&u,200,40)==1);assert(ui_touch(&u,200,150)==7);
  assert(ui_touch(&u,10,220)==UI_TOUCH_SETTINGS);assert(ui_touch(&u,200,220)==UI_TOUCH_OPEN);
+ /* Every source card moves in its visual row or column, without wrap. */
+ for(unsigned i=0;i<8;i++){
+  assert(ui_source_move(i,8,-1,0)==(i&1?i-1:i));
+  assert(ui_source_move(i,8,1,0)==(i&1?i:i+1));
+  assert(ui_source_move(i,8,0,-1)==(i>=2?i-2:i));
+  assert(ui_source_move(i,8,0,1)==(i<6?i+2:i));
+ }
+ assert(ui_source_move(1,3,0,1)==1);
+ assert(ui_source_move(2,3,1,0)==2);
+ assert(ui_source_move(5,0,0,1)==0);
  unsigned hashes[8];
  u.screen=1;u.rows=rows;
  for(unsigned i=0;i<8;i++){u.source=json_array_get(sources,i);ui_draw_top(&u,top,800);ui_draw_bottom(&u,bottom);hashes[i]=hash(top,TOP);for(unsigned j=0;j<i;j++)assert(hashes[j]!=hashes[i]);}

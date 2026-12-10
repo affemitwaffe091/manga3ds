@@ -511,10 +511,18 @@ static void input(u32 down,u32 held){
   return;
  }
  unsigned n=count();
- if(screen==WEB_SOURCES||screen==CATALOG){if((down&KEY_RIGHT)&&selected+1<n){selected++;dirty=true;}if((down&KEY_LEFT)&&selected){selected--;dirty=true;}}
- if((down&KEY_DOWN)&&selected+1<n){selected++;dirty=true;}
- if((down&KEY_UP)&&selected){selected--;dirty=true;}
- if(screen!=CATALOG){if((down&KEY_R)&&n){selected=selected+10<n?selected+10:n-1;dirty=true;}if(down&KEY_L){selected=selected>10?selected-10:0;dirty=true;}}
+ if(screen==WEB_SOURCES){
+  unsigned old=selected;
+  int dx=!!(down&KEY_RIGHT)-!!(down&KEY_LEFT);
+  int dy=!!(down&KEY_DOWN)-!!(down&KEY_UP);
+  selected=ui_source_move(selected,n,dx,dy);
+  if(selected!=old)dirty=true;
+ }else{
+  if(screen==CATALOG){if((down&KEY_RIGHT)&&selected+1<n){selected++;dirty=true;}if((down&KEY_LEFT)&&selected){selected--;dirty=true;}}
+  if((down&KEY_DOWN)&&selected+1<n){selected++;dirty=true;}
+  if((down&KEY_UP)&&selected){selected--;dirty=true;}
+  if(screen==CHAPTERS){if((down&KEY_R)&&n){selected=selected+10<n?selected+10:n-1;dirty=true;}if(down&KEY_L){selected=selected>10?selected-10:0;dirty=true;}}
+ }
  if(screen==WEB_SOURCES&&(down&KEY_Y)){
   if(includeAdult){
    if(content_preference_save(CONTENT_PREF,false))note("Cannot lock 18+ sources: SD write failed");

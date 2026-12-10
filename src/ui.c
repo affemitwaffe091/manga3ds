@@ -39,6 +39,17 @@ static void mark(Surface s,const Theme *t,int x,int y,int w,int h){rect(s,x,y,w,
 static void image_fit(Surface s,const MangaImage *im,int x,int y,int w,int h){if(!im||!im->rgb||!im->w||!im->h)return;unsigned dw=w,dh=(unsigned)((uint64_t)im->h*w/im->w);if(dh>(unsigned)h){dh=h;dw=(unsigned)((uint64_t)im->w*h/im->h);}if(!dw||!dh)return;x+=(w-dw)/2;y+=(h-dh)/2;for(unsigned j=0;j<dh;j++)for(unsigned i=0;i<dw*s.scale;i++){const uint8_t *p=im->rgb+3*((size_t)((uint64_t)j*im->h/dh)*im->w+(uint64_t)i*im->w/(dw*s.scale));subpixel(s,x+i/s.scale,y+j,i%s.scale,(p[0]<<16)|(p[1]<<8)|p[2]);}}
 static void cover(Surface s,const Theme *t,const MangaUI *u,unsigned i,int x,int y,int w,int h){const MangaImage *im=u->cover?u->cover(i):NULL;if(im){rect(s,x,y,w,h,t->panel);image_fit(s,im,x,y,w,h);}else mark(s,t,x,y,w,h);}
 static const char *state(json_t *j,bool adult){if(!json_is_true(json_object_get(j,"enabled")))return "Disabled";if(json_is_true(json_object_get(j,"adult"))&&!adult)return "18+ locked";const char *s=str(j,"status");if(!strcmp(s,"blocked"))return "Unavailable";if(!strcmp(s,"partial"))return json_is_true(json_object_get(j,"adult"))?"18+ partial":"Partial";if(!strcmp(s,"catalogue"))return "Browse only";return "Available";}
+/* The source picker is a two-column grid, not a row-major list.
+ * Stop at the visible edges rather than wrapping into another row. */
+unsigned ui_source_move(unsigned selected,unsigned count,int dx,int dy){
+ if(!count)return 0;
+ if(selected>=count)selected=count-1;
+ if(dy<0){if(selected>=2)selected-=2;}
+ else if(dy>0){if(count-selected>2)selected+=2;}
+ else if(dx<0){if(selected%2)selected--;}
+ else if(dx>0){if(!(selected%2)&&count-selected>1)selected++;}
+ return selected;
+}
 unsigned ui_columns(const MangaUI *u){return u->screen==0?2:u->screen==1?active(u)->cols:1;}
 unsigned ui_bottom_start(const MangaUI *u){unsigned n=u->screen==0?8:4;return u->selected/n*n;}
 int ui_touch(const MangaUI *u,int x,int y){
