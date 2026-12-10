@@ -5,7 +5,7 @@
 #include "viewport.h"
 typedef struct {
  unsigned screen,selected,source_page,reader_page,title_index,chapter_index;
- bool adult,confirm,busy,wide,rtl,gpu,more;
+ bool adult,mature,confirm,busy,wide,rtl,gpu,more;
  const char *mode,*query,*message,*credit;
  json_t *source,*rows,*catalog,*chapters,*pages;
  MangaImage *image; MangaView *view;
@@ -16,5 +16,5 @@ unsigned ui_bottom_start(const MangaUI *u);
 int ui_touch(const MangaUI *u,int x,int y);
 void ui_draw_top(const MangaUI *u,void *fb,unsigned width);
 void ui_draw_bottom(const MangaUI *u,void *fb);
-enum { UI_TOUCH_BACK=-2,UI_TOUCH_SEARCH=-3,UI_TOUCH_MODE=-4,UI_TOUCH_PREV=-5,UI_TOUCH_NEXT=-6,UI_TOUCH_PICKER=-7,UI_TOUCH_SETTINGS=-8,UI_TOUCH_WIDE=-9,UI_TOUCH_OPEN=-10 };
+enum { UI_TOUCH_BACK=-2,UI_TOUCH_SEARCH=-3,UI_TOUCH_MODE=-4,UI_TOUCH_PREV=-5,UI_TOUCH_NEXT=-6,UI_TOUCH_PICKER=-7,UI_TOUCH_SETTINGS=-8,UI_TOUCH_MATURE=-9,UI_TOUCH_OPEN=-10 };
 #endif

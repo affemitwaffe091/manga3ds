@@ -33,6 +33,16 @@ if [ "${1:-}" = "--live" ] || [ "${1:-}" = "--fixture" ]; then
    cat tests/web-source-fixture.js "web-sources/$id.js" > "build/web-source-fixture/$id.js"
    build/web-source-matrix-test "$id" --fixture
   done
+  # The second Toonily run still uses entirely synthetic, non-adult responses.
+  cat >> build/web-source-fixture/toonily.js <<'JS'
+const originalCreate = globalThis.__tsuyoushi.create;
+globalThis.__tsuyoushi.create = (host, meta) => {
+  toonilyExpectedMature = true;
+  return originalCreate(host, {...meta, showMature:true});
+};
+JS
+  build/web-source-matrix-test toonily --fixture
+  echo "Toonily preference on/off and cross-origin isolation PASS"
  else
   shift
   [ "$#" -gt 0 ] || set -- mangadex atsu mangadot comix nhentai mgeko toonily mangafire

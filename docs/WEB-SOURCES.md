@@ -66,7 +66,8 @@ existing native JPEG, PNG, and WebP decoder handles pages.
   and WordPress REST routes. The REST index showed standard WordPress
   namespaces and no manga-specific routes. Requests for public page images
   carry the chapter origin under its declared referrer policy. The adapter
-  sends no session or maturity cookies. See [Toonily's terms](https://toonily.com/terms/),
+  sends no session cookies. The optional source-specific maturity preference
+  is described below. See [Toonily's terms](https://toonily.com/terms/),
   [robots.txt](https://toonily.com/robots.txt), and
   [HakuNeko's Madara-based Toonily reference](https://github.com/manga-download/hakuneko/blob/master/src/web/mjs/connectors/Toonily.mjs).
 - **NHentai.** The homepage returned a Cloudflare 403. The site's public v2
@@ -280,8 +281,10 @@ Controls:
 - X: catalogue search using the Nintendo keyboard, or reload sources in
   the picker; Y: switch popular/latest, or content settings in the picker.
 - L/R: catalogue pages, chapter/page list jumps, or reader page turns.
-- Reader: X/Y zoom, A rotate, ZL fit, ZR direction; press ZL+ZR together
-  (or tap Wide) to switch 400/800px mode on supported hardware.
+- Reader: X/Y zoom, A rotate, ZL fit, ZR direction. 800px is automatic on
+  supported hardware; the manual display toggle has been removed.
+- Toonily catalogue: ZL or the NSFW touch control toggles its separate
+  site preference after the global age-restricted-source opt-in.
 - B: back; START: close. The existing HOME Menu shutdown guards remain.
 
 The graphics menus use native framebuffers, keeping the GPU manga
@@ -303,3 +306,49 @@ picker with normal screen width restored. The temporary test adapter was
 removed. Host UI, source-loader, viewport and prefilter tests passed.
 The additional live host test command timed out during its rebuild;
 this is not recorded as a passed end-to-end host test.
+
+## Wide-only display and catalogue refinement (2026-12-10)
+
+On hardware with an 800-sample top display, all application screens now
+use wide mode, including the picker and source catalogues. Text uses a
+separate horizontally oversampled font atlas and cover samples are
+rendered across the full width. The keyboard temporarily switches to
+the format required by the system applet, then restores wide mode.
+2DS and New 2DS XL retain their supported display width. The reader's
+GPU scaler and SELECT source-switch behavior are unchanged. A 20-second
+bounded worker join protects against indefinite network shutdown stalls.
+
+MangaDot now uses the public /api/search JSON catalogue interface with
+the website's sortBy, sortOrder, language, safe-rating and cursor
+parameters. The HTML fallback is limited to the first page because
+it ignores cursors. The adapter stops on access restrictions instead of
+retrying them through another route. Live safe catalogue tests returned
+28 unique entries on each of the first two pages, with no overlapping IDs.
+Popular, latest and search returned 28, 27 and 24 entries respectively;
+the complete English test chapter list returned 275 rows. Title details
+now include a bounded plain-text synopsis. Signed image delivery remains
+unsupported.
+
+Toonily has a separate persistent NSFW display preference, off by default,
+available only after the existing age-restricted source opt-in. Changing
+it discards the old catalogue and reopens the adapter. The ordinary site
+preference is sent only to its own origin; no session authentication or
+challenge bypass is performed. The HakuNeko public connector is the
+technical reference. The default omits the preference. The on/off UI and
+request scoping passed synthetic tests on host and hardware; whether the
+current live website honors the preference has not been verified. Search
+remains local to the latest catalogue, and public pagination recognizes
+the site's standard next-link classes.
+
+NHentai now validates API response shape, pagination and title fields and
+rejects blacklisted gallery metadata. Synthetic non-adult fixtures verify
+the existing flow and rate-limit handling. The live empty-result query
+passed. Live gallery/image rendering remains unverified.
+
+Physical checks: startup picker and MangaDot catalogue page 1 and 2 at
+800px; Nintendo keyboard and return to 800px; synthetic Toonily preference
+off/on/off, then removed its temporary SD adapter and test preference.
+The official MangaDex test page initialized directly at 800px (four
+GPU tiles); SELECT returned to the picker without changing its width.
+The temporary test adapter was removed.
+Host UI, scaling, viewport and source-loader regression tests passed.

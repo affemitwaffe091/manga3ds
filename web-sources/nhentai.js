@@ -39,16 +39,19 @@ globalThis.__tsuyoushi = { create(host, meta) {
         !/^application\/json\b/i.test(r.headers["content-type"] || "")) {
       throw Error("Unexpected NHentai API response");
     }
-    return JSON.parse(decoder.decode(r.body));
+    const data=JSON.parse(decoder.decode(r.body));
+    if (!data || typeof data !== "object") throw Error("Invalid NHentai API response");
+    return data;
   }
 
   async function catalogue(path, params) {
     const result = await api(path, params);
     const rows = path === "galleries/popular" ? result : result.result;
+    if (path !== "galleries/popular" && (!Number.isInteger(result.num_pages) || result.num_pages < 0)) throw Error("Invalid NHentai pagination");
     if (!Array.isArray(rows) || rows.length > 200) throw Error("Invalid NHentai catalogue");
     return {
       mangas: rows.filter(x => x && !x.blacklisted && validId(x.id)).map(x => ({
-        title: x.english_title || x.japanese_title || String(x.id), url: String(x.id),
+        title: [x.english_title,x.japanese_title].find(t=>typeof t==="string"&&t.trim())?.slice(0,512) || String(x.id), url: String(x.id),
       })),
       hasNextPage: path !== "galleries/popular" && params.page < result.num_pages,
     };
@@ -63,6 +66,7 @@ globalThis.__tsuyoushi = { create(host, meta) {
         !Array.isArray(data.pages) || data.pages.length !== data.num_pages) {
       throw Error("Invalid or incomplete NHentai gallery");
     }
+    if (data.blacklisted) throw Error("Gallery unavailable");
     gallery = data;
     return { chapters: [{ name: "Gallery (" + data.num_pages + " pages)",
                           url: manga.url, credit: data.scanlator || "" }] };

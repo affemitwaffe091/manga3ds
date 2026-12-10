@@ -42,14 +42,31 @@ globalThis.__tsuyoushi={create(host,meta){
  }
  let cursors=Object.create(null);
  async function catalogue(page,mode,q){
-  const key=mode+"|"+q;if(page===1)cursors=Object.create(null);
-  const params={content_rating:"safe",page,lang:"en"};
-  if(mode==="search")params.search=q;else params.sort=mode==="popular"?"views":"latest";
-  if(page>1&&cursors[key+page])params.cursor=cursors[key+page];
-  const d=await data("/search",params,"pages/SearchPage"),p=d.field("payload");
+  const key=JSON.stringify([mode,q]);if(page===1)cursors=Object.create(null);
+  const params={content_rating:"safe",lang:"en",sortOrder:"desc",limit:28};
+  if(mode==="search"){params.search=q;params.sortBy="relevance";}
+  else params.sortBy=mode==="popular"?"views":"latest";
+  if(page>1){
+   if(!cursors[key+":"+page])return {mangas:[],hasNextPage:false};
+   params.cursor=cursors[key+":"+page];
+  }
+  // The website's public catalogue API supports cursor pagination. The
+  // HTML search route is only a first-page fallback, since it ignores cursors.
+  let p,api=true;
+  try{
+   const r=await request("/api/search",params,"application/json");
+   if(!/^application\/json\b/i.test(r.headers["content-type"]||""))throw Error("Unexpected catalogue response");
+   p=JSON.parse(new TextDecoder().decode(r.body));
+   if(!p||!Array.isArray(p.manga_list))throw Error("Invalid catalogue response");
+  }catch(error){
+   if(page>1||/HTTP (?:401|403|429|451)|browser challenge/i.test(String(error)))throw error;
+   const d=await data("/search",params,"pages/SearchPage");p=d.field("payload");api=false;
+  }
   if(!Array.isArray(p.manga_list))throw Error("Invalid MangaDot catalogue");
-  if(p.pagination?.next_cursor)cursors[key+(page+1)]=p.pagination.next_cursor;
-  return {mangas:p.manga_list.filter(x=>x.content_rating==="safe"&&!x.is_adult).map(x=>({title:x.title,url:id(x.id),cover:typeof x.photo==="string"&&/^\/uploads\/[a-zA-Z0-9_./-]+\.(?:jpg|jpeg|png|webp)$/i.test(x.photo)?base+x.photo:""})),hasNextPage:!!p.pagination?.next_cursor};
+  const next=p.pagination?.next_cursor;
+  if(api&&typeof next==="string"&&next.length<=4096&&next!==params.cursor)cursors[key+":"+(page+1)]=next;
+  else delete cursors[key+":"+(page+1)];
+  return {mangas:p.manga_list.filter(x=>x.content_rating==="safe"&&!x.is_adult).map(x=>({title:x.title,url:id(x.id),cover:typeof x.photo==="string"&&/^\/uploads\/[a-zA-Z0-9_./-]+\.(?:jpg|jpeg|png|webp)$/i.test(x.photo)?base+x.photo:""})),hasNextPage:!!cursors[key+":"+(page+1)]};
  }
  function chapterRows(rows){
   const seen=new Set(), chapters=[];
@@ -72,7 +89,8 @@ globalThis.__tsuyoushi={create(host,meta){
   const info=d.field("mangaData"),head=d.field("chapterHead");
   if(info.manga?.content_rating!=="safe"||info.manga?.is_adult)throw Error("Title not safe-rated");
   if(!Array.isArray(head.rows))throw Error("Chapter preview unavailable");
-  if(head.complete===true)return {chapters:chapterRows(head.rows)};
+  const summary=typeof info.manga.description==="string"?info.manga.description.replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim().slice(0,500):"";
+  if(head.complete===true)return {chapters:chapterRows(head.rows),summary};
 
   // The public English chapter endpoint returns the whole upload list.
   // Keep the already loaded preview if the separate metadata request fails.
@@ -82,9 +100,9 @@ globalThis.__tsuyoushi={create(host,meta){
    const rows=JSON.parse(new TextDecoder().decode(r.body));
    if(!Array.isArray(rows)||(!rows.length&&chapterRows(head.rows).length))throw Error("Invalid chapter list");
    const result=chapterRows(rows);
-   return {chapters:result.slice(0,10000),more:result.length>10000};
+   return {chapters:result.slice(0,10000),more:result.length>10000,summary};
   }catch{
-   return {chapters:chapterRows(head.rows),more:true};
+   return {chapters:chapterRows(head.rows),more:true,summary};
   }
  }
  async function pages(ch){

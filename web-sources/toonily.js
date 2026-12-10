@@ -11,6 +11,7 @@ globalThis.__tsuyoushi = { create(host, meta) {
     "no-referrer-when-downgrade", "unsafe-url",
   ]);
   const decoder = new TextDecoder();
+  const showMature = meta.showMature === true;
   let nextRequest = 0;
   let latest;
 
@@ -20,6 +21,9 @@ globalThis.__tsuyoushi = { create(host, meta) {
     if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
     nextRequest = Date.now() + 450;
     const headers = { Accept: accept };
+    // Only the site's own optional content preference; no session credentials.
+    // The default request leaves the site's normal filtering enabled.
+    if (showMature && new URL(url).origin === base) headers.Cookie = "toonily-mature=1";
     if (referer) headers.Referer = referer;
     const r = await host.fetch(url, { method: "GET", headers });
     if (r.headers["cf-mitigated"] === "challenge") throw Error("Toonily browser challenge");
@@ -73,9 +77,9 @@ globalThis.__tsuyoushi = { create(host, meta) {
         mangas.push({ title, url });
       }
     });
-    if (!mangas.length) throw Error("Public Toonily catalogue unavailable");
+    if (!mangas.length && !$(".page-item-detail, .wp-pagenavi, .no-results").length) throw Error("Public Toonily catalogue unavailable");
     if (!popular && page === 1) latest = mangas;
-    return { mangas, hasNextPage: !!$(".wp-pagenavi a[rel=next]").length };
+    return { mangas, hasNextPage: !!$(".wp-pagenavi a[rel=next], .wp-pagenavi a.nextpostslink").length };
   }
 
   async function search(page, query) {

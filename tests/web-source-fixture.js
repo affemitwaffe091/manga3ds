@@ -44,7 +44,12 @@ __nativeFetch = (url, method, headers) => {
 };
 
 let toonilyHomeRequests = 0;
+let toonilyExpectedMature = false;
 function toonilyFixture(request, headers) {
+  // Synthetic HTML and pixels only; assert preference isolation.
+  const expected = toonilyExpectedMature && request.origin === "https://toonily.com";
+  if (expected ? headers.Cookie !== "toonily-mature=1" : "Cookie" in headers)
+    throw Error("Unexpected Toonily content preference header");
   if (request.pathname === "/" && ++toonilyHomeRequests > 1) {
     throw Error("Cancelled Toonily request resumed");
   }

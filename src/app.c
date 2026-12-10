@@ -15,6 +15,7 @@
 #include "content_preference.h"
 #include "ui.h"
 #define CONTENT_PREF "sdmc:/3ds/manga3ds/content-opt-in"
+#define TOONILY_PREF "sdmc:/3ds/manga3ds/toonily-mature-opt-in"
 #define PROGRESS_DIR "sdmc:/3ds/manga3ds/progress"
 
 u32 __stacksize__=256*1024;
@@ -23,7 +24,7 @@ typedef enum {OPEN_WEB_SOURCE,LOAD_CATALOG,LOAD_CHAPTERS,LOAD_PAGES,LOAD_IMAGE,L
 typedef struct {
  atomic_bool ready,done,stop,cancel;
  Action action;
- bool newer,adult;
+ bool newer,adult,mature;
  unsigned index,page;
  char mode[16],query[160],error[256];
  json_t *meta,*result;
@@ -47,7 +48,7 @@ static char sourceKey[256],titleKey[4097],chapterKey[65],chapterCredit[513];
 static MangaView view={100,0,0,0};
 static bool busy,dirty=true,wide,wideAllowed,gpuActive,rtl;
 /* Adult sources remain listed behind the persistent opt-in. */
-static bool includeAdult,contentPrompt;
+static bool includeAdult,contentPrompt,toonilyMature;
 typedef struct {unsigned index;MangaImage image;} CoverSlot;
 static CoverSlot covers[12];
 static bool coverTried[200];
@@ -57,7 +58,7 @@ static void covers_clear(void){for(unsigned i=0;i<12;i++)manga_image_free(&cover
 static const MangaImage *cover_find(unsigned index){for(unsigned i=0;i<12;i++)if(covers[i].image.rgb&&covers[i].index==index)return &covers[i].image;return NULL;}
 static void cover_shrink(MangaImage *im){
  if(!im->rgb)return;
- unsigned w=96,h=(unsigned)((uint64_t)im->h*w/im->w);if(h>144){h=144;w=(unsigned)((uint64_t)im->w*h/im->h);}if(!w||!h){manga_image_free(im);return;}
+ unsigned w=192,h=(unsigned)((uint64_t)im->h*w/im->w);if(h>288){h=288;w=(unsigned)((uint64_t)im->w*h/im->h);}if(!w||!h){manga_image_free(im);return;}
  uint8_t *rgb=malloc((size_t)w*h*3);if(!rgb){manga_image_free(im);return;}
  for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){
   unsigned x0=(uint64_t)x*im->w/w,x1=(uint64_t)(x+1)*im->w/w;
@@ -102,7 +103,9 @@ static void worker_main(void *arg){
    char *code=NULL;
    size_t len=0;
    if(!web_source_load(job->meta,WEB_SOURCE_SD,WEB_SOURCE_ROM,job->adult,&code,&len,job->error)){
-    char *meta=json_dumps(job->meta,JSON_COMPACT);
+    json_t *settings=json_deep_copy(job->meta);
+    if(settings&&!strcmp(str(settings,"id"),"toonily"))json_object_set_new(settings,"showMature",json_boolean(job->adult&&job->mature));
+    char *meta=settings?json_dumps(settings,JSON_COMPACT):NULL;json_decref(settings);
     if(!meta)snprintf(job->error,sizeof job->error,"Source metadata allocation failed");
     else if(!atomic_load(&job->cancel))r=runtime_open(job->newer,code,len,meta,job->error);
     free(meta);
@@ -134,7 +137,7 @@ static void worker_main(void *arg){
 }
 static void submit(Action a,unsigned index,json_t *meta){
  if(busy)return;
- w.action=a;w.index=index;w.page=sourcePage;w.meta=json_incref(meta);w.adult=includeAdult;
+ w.action=a;w.index=index;w.page=sourcePage;w.meta=json_incref(meta);w.adult=includeAdult;w.mature=toonilyMature;
  snprintf(w.mode,sizeof w.mode,"%s",mode);snprintf(w.query,sizeof w.query,"%s",query);
  atomic_store(&w.cancel,false);atomic_store(&w.done,false);busy=true;
  if(a!=LOAD_COVER)note("Loading... B cancels");atomic_store(&w.ready,true);
@@ -197,7 +200,7 @@ static json_t *entry(unsigned i){
 static MangaUI ui_state(void){
  json_t *rows=screen==WEB_SOURCES?webSources:screen==CATALOG?items(catalog):screen==CHAPTERS?items(chapters):screen==PAGES?items(pages):NULL;
  return (MangaUI){.screen=screen,.selected=selected,.source_page=sourcePage,.reader_page=readerPage,.title_index=titleIndex,.chapter_index=chapterIndex,
-  .adult=includeAdult,.confirm=contentPrompt,.busy=busy&&w.action!=LOAD_COVER,.wide=wide,.rtl=rtl,.gpu=gpuActive,.more=json_is_true(json_object_get(catalog,"more")),
+  .adult=includeAdult,.mature=includeAdult&&toonilyMature,.confirm=contentPrompt,.busy=busy&&w.action!=LOAD_COVER,.wide=wide,.rtl=rtl,.gpu=gpuActive,.more=json_is_true(json_object_get(catalog,"more")),
   .mode=mode,.query=query,.message=message,.credit=chapterCredit,.source=json_array_get(webSources,webSelection),.rows=rows,.catalog=catalog,.chapters=chapters,.pages=pages,.image=&current,.view=&view,.cover=cover_find};
 }
 static void maybe_cover(void){
@@ -263,13 +266,13 @@ static bool keyboard(char *buf,size_t cap){
  if(aptShouldClose())return false;
  SwkbdState k;char tmp[160]={0};swkbdInit(&k,SWKBD_TYPE_NORMAL,2,(int)cap-1);swkbdSetInitialText(&k,buf);
  if(!keyboard_capture_prepare()){
-  gfxSetDoubleBuffering(GFX_TOP,true);gfxSetDoubleBuffering(GFX_BOTTOM,true);note("Keyboard capture unavailable");logline("Keyboard capture rejected");return false;
+  gfxSetWide(wideAllowed);wide=wideAllowed;gfxSetDoubleBuffering(GFX_TOP,true);gfxSetDoubleBuffering(GFX_BOTTOM,true);note("Keyboard capture unavailable");logline("Keyboard capture rejected");return false;
  }
  keyboard_capture_active=true;
  SwkbdButton result=swkbdInputText(&k,tmp,sizeof tmp);
  keyboard_capture_active=false;
  if(aptShouldClose())return false;
- gfxSetDoubleBuffering(GFX_TOP,true);gfxSetDoubleBuffering(GFX_BOTTOM,true);dirty=true;
+ gfxSetWide(wideAllowed);wide=wideAllowed;gfxSetDoubleBuffering(GFX_TOP,true);gfxSetDoubleBuffering(GFX_BOTTOM,true);dirty=true;
  logline("Nintendo keyboard returned");
  if(result!=SWKBD_BUTTON_CONFIRM)return false;
  snprintf(buf,cap,"%s",tmp);return true;
@@ -316,17 +319,15 @@ static void picker(void){
  deferredDown=0;deferredHeld=0;
  if(busy)atomic_store(&w.cancel,true);
  clear_prefetch();manga_image_free(&current);reader_gpu_reset();
- if(wide){gfxSetWide(false);wide=false;}
  contentPrompt=false;screen=WEB_SOURCES;selected=webSelection;
  covers_clear();replace(&catalog,NULL);replace(&chapters,NULL);replace(&pages,NULL);query[0]=0;
  note("");
 }
-static void toggle_wide(void){if(wideAllowed){wide=!wide;view.pan_x=wide?view.pan_x*2:view.pan_x/2;gfxSetWide(wide);dirty=true;}}
 static void back(void){
  if(screen==CATALOG){picker();}
  else if(screen==CHAPTERS){screen=CATALOG;selected=titleIndex;}
  else if(screen==PAGES){clear_prefetch();screen=CHAPTERS;selected=chapterIndex;}
- else if(screen==READING){screen=PAGES;selected=readerPage;clear_prefetch();reader_gpu_reset();prefetched=current;memset(&current,0,sizeof current);prefetchedPage=readerPage;pageSelectionTime=net_now();if(wide){gfxSetWide(false);wide=false;}}
+ else if(screen==READING){screen=PAGES;selected=readerPage;clear_prefetch();reader_gpu_reset();prefetched=current;memset(&current,0,sizeof current);prefetchedPage=readerPage;pageSelectionTime=net_now();}
  note("");
 }
 static void input(u32 down,u32 held){
@@ -340,7 +341,7 @@ static void input(u32 down,u32 held){
   else if(hit==UI_TOUCH_PREV)down|=KEY_L;
   else if(hit==UI_TOUCH_NEXT)down|=KEY_R;
   else if(hit==UI_TOUCH_OPEN)down|=KEY_A;
-  else if(hit==UI_TOUCH_WIDE&&screen==READING){toggle_wide();return;}
+  else if(hit==UI_TOUCH_MATURE)down|=KEY_ZL;
  }
  if((down&KEY_SELECT)&&screen!=WEB_SOURCES){deferredDown=0;picker();return;}
  if(busy&&w.action==LOAD_COVER){if(down&~KEY_TOUCH){deferredDown=down&~KEY_TOUCH;deferredHeld=held;atomic_store(&w.cancel,true);}return;}
@@ -361,7 +362,6 @@ static void input(u32 down,u32 held){
   unsigned n=json_array_size(items(pages));
   if((down&(rtl?KEY_L:KEY_R))&&readerPage+1<n){turn_page(readerPage+1);return;}
   if((down&(rtl?KEY_R:KEY_L))&&readerPage){turn_page(readerPage-1);return;}
-  if((held&(KEY_ZL|KEY_ZR))==(KEY_ZL|KEY_ZR)&&(down&(KEY_ZL|KEY_ZR))){toggle_wide();return;}
   if((down&KEY_ZL)||((held&KEY_X)&&(down&KEY_Y))){view.fit_width=!view.fit_width;view.zoom=100;manga_view_start(&current,&view,wide?800:400);dirty=true;return;}
   if((down&KEY_ZR)||((held&KEY_A)&&(down&KEY_Y))){rtl=!rtl;dirty=true;return;}
   if(held&KEY_TOUCH){touchPosition t;hidTouchRead(&t);manga_view_touch(&current,&view,wide?800:400,t.px,t.py);dirty=true;}
@@ -383,13 +383,21 @@ static void input(u32 down,u32 held){
  if(screen==WEB_SOURCES&&(down&KEY_Y)){
   if(includeAdult){
    if(content_preference_save(CONTENT_PREF,false))note("Cannot lock 18+ sources: SD write failed");
-   else{includeAdult=false;note("18+ sources locked");}
+   else{includeAdult=false;toonilyMature=false;content_preference_save(TOONILY_PREF,false);note("18+ sources locked");}
   }
   else{contentPrompt=true;dirty=true;}
   return;
  }
  if(screen==WEB_SOURCES&&(down&KEY_X)){reload_web_sources("Web sources reloaded");return;}
  if(screen==CATALOG){
+  if((down&KEY_ZL)&&!strcmp(str(json_array_get(webSources,webSelection),"id"),"toonily")){
+   if(!includeAdult){note("Enable age-restricted sources in settings first");return;}
+   if(content_preference_save(TOONILY_PREF,!toonilyMature)){note("Cannot save Toonily preference");return;}
+   toonilyMature=!toonilyMature;
+   covers_clear();replace(&catalog,NULL);replace(&chapters,NULL);replace(&pages,NULL);
+   sourcePage=1;selected=0;strcpy(mode,"popular");query[0]=0;
+   submit(OPEN_WEB_SOURCE,webSelection,json_array_get(webSources,webSelection));return;
+  }
   if(down&KEY_X){if(keyboard(query,sizeof query)){strcpy(mode,"search");sourcePage=1;submit(LOAD_CATALOG,0,NULL);}dirty=true;return;}
   if(down&KEY_Y){strcpy(mode,!strcmp(mode,"latest")?"popular":"latest");sourcePage=1;submit(LOAD_CATALOG,0,NULL);return;}
   if((down&KEY_R)&&json_is_true(json_object_get(catalog,"more"))){sourcePage++;submit(LOAD_CATALOG,0,NULL);return;}
@@ -418,9 +426,9 @@ int main(void){
  gfxSetScreenFormat(GFX_BOTTOM,GSP_RGB565_OES);gfxSetDoubleBuffering(GFX_BOTTOM,true);
  APT_CheckNew3DS(&w.newer);if(w.newer)osSetSpeedupEnable(true);u8 model=CFG_MODEL_2DS;
  if(R_SUCCEEDED(cfguInit())){CFGU_GetSystemModel(&model);cfguExit();}
- wideAllowed=model!=CFG_MODEL_2DS;
+ wideAllowed=model!=CFG_MODEL_2DS&&model!=CFG_MODEL_N2DSXL;wide=wideAllowed;gfxSetWide(wide);
  mkdir("sdmc:/3ds",0777);mkdir("sdmc:/3ds/manga3ds",0777);mkdir(WEB_SOURCE_SD,0777);
- includeAdult=content_preference_load(CONTENT_PREF);
+ includeAdult=content_preference_load(CONTENT_PREF);toonilyMature=includeAdult&&content_preference_load(TOONILY_PREF);
  logline("Manga3DS web reader startup");
  bool rom=R_SUCCEEDED(romfsInit());size_t sockSize=w.newer?4*1024*1024:1024*1024;
  void *sock=memalign(0x1000,sockSize);
@@ -448,7 +456,7 @@ int main(void){
   if(!aptShouldClose())gspWaitForVBlank();
  }
  if(aptShouldClose())logline("APT requested close");
- if(thread){atomic_store(&w.cancel,true);atomic_store(&w.stop,true);threadJoin(thread,UINT64_MAX);threadFree(thread);}
+ if(thread){atomic_store(&w.cancel,true);atomic_store(&w.stop,true);if(R_FAILED(threadJoin(thread,20000000000ULL))){logline("Worker shutdown timeout; exiting process");svcExitProcess();}threadFree(thread);}
  reader_gpu_close();covers_clear();clear_prefetch();manga_image_free(&current);manga_image_free(&w.image);
  json_decref(webSources);json_decref(w.result);json_decref(w.meta);json_decref(catalog);json_decref(chapters);json_decref(pages);
  if(net)net_exit();if(soc)socExit();free(sock);if(rom)romfsExit();
