@@ -15,7 +15,7 @@
 #define SOURCE_SIDE 32768u
 #define SOURCE_PIXELS (48u*1024u*1024u)
 #define OUTPUT_PIXELS (8u*1024u*1024u)
-MangaImageLimit manga_image_limit(int newer){return (MangaImageLimit){newer?1600u:1000u,newer?16384u:8192u,newer?3000000u:1400000u};}
+MangaImageLimit manga_image_limit(int newer){return (MangaImageLimit){newer?1600u:1000u,newer?16384u:8192u,newer?3000000u:1400000u,newer?24u:8u};}
 void manga_image_free(MangaImage *im){if(im){free(im->rgb);memset(im,0,sizeof(*im));}}
 static int fail(char err[128],const char *s){snprintf(err,128,"%s",s);return -1;}
 static int source_ok(unsigned w,unsigned h){return w&&h&&w<=SOURCE_SIDE&&h<=SOURCE_SIDE&&(uint64_t)w*h<=SOURCE_PIXELS;}
@@ -57,8 +57,14 @@ static void jpeg_warn(j_common_ptr c,int level){if(level<0)jpeg_die(c);}
 static int decode_jpeg(const uint8_t *src,size_t len,MangaImageLimit l,MangaImage *out,char err[128]){
  JpegState *s=calloc(1,sizeof(*s));if(!s)return fail(err,"JPEG state allocation");int rc=-1;
  s->d.err=jpeg_std_error(&s->e.base);s->e.base.error_exit=jpeg_die;s->e.base.emit_message=jpeg_warn;
- if(setjmp(s->e.jump)){fail(err,s->e.message);goto done;}
- jpeg_create_decompress(&s->d);s->created=1;s->d.mem->max_memory_to_use=8L*1024*1024;
+ if(setjmp(s->e.jump)){
+  snprintf(err,128,"JPEG %.72s (%ux%u%s)",s->e.message,(unsigned)s->d.image_width,(unsigned)s->d.image_height,s->d.progressive_mode?", progressive":"");
+  goto done;
+ }
+ jpeg_create_decompress(&s->d);s->created=1;/* libjpeg cannot spill coefficient buffers to disk on 3DS.
+  * Keep the existing source pixel cap, allow a larger bounded
+  * coefficient working set on the New 3DS reader profile. */
+ s->d.mem->max_memory_to_use=(l.jpeg_memory_mib>=24?24L:8L)*1024*1024;
  jpeg_mem_src(&s->d,(unsigned char*)src,len);if(jpeg_read_header(&s->d,TRUE)!=JPEG_HEADER_OK){fail(err,"JPEG header");goto done;}
  unsigned w,h;if(fit(s->d.image_width,s->d.image_height,l,&w,&h)){fail(err,"JPEG dimensions exceed limits");goto done;}
  if(s->d.progressive_mode&&(uint64_t)s->d.image_width*s->d.image_height>4000000u){fail(err,"large progressive JPEG unsupported");goto done;}

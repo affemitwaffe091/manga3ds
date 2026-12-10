@@ -5,7 +5,7 @@ globalThis.__tsuyoushi={create(host,meta){
  const uuid=x=>{if(typeof x!=="string"||!/^[a-f0-9-]{36}$/i.test(x))throw Error("Invalid MangaDex ID");return x;};
  const pageName=file=>typeof file==="string"&&file.length>0&&file.length<=256&&
   !file.includes("/")&&!file.includes("\\")&&file!=="."&&file!=="..";
- let last=0,blockedUntil=0;
+ let last=0,blockedUntil=0,lastSaverPage;
  async function get(path,params){
   if(Date.now()<blockedUntil)throw Error("MangaDex rate limited; try later");
   const wait=300-(Date.now()-last);if(wait>0)await new Promise(r=>setTimeout(r,wait));
@@ -65,12 +65,20 @@ globalThis.__tsuyoushi={create(host,meta){
   async getImage(p){
    // Standard single HTTPS GET, do not split requests against the volunteer CDN.
    const options={method:"GET",headers:{}};
-   let r;
+   let r;lastSaverPage=undefined;
    try{r=await host.fetch(p.imageUrl,options);}
    catch(error){
     if(error.name!=="ResponseLimitError"||!p.saverUrl)throw error;
+    lastSaverPage=p;
     r=await host.fetch(p.saverUrl,options);
    }
+   return {isSuccessful:r.status===200,code:r.status,bytes:()=>r.body};
+  },
+  async getFallbackImage(p){
+   // Do not fetch the same lower-resolution variant twice after a size fallback.
+   if(!p.saverUrl||lastSaverPage===p)return null;
+   lastSaverPage=p;
+   const r=await host.fetch(p.saverUrl,{method:"GET",headers:{}});
    return {isSuccessful:r.status===200,code:r.status,bytes:()=>r.body};
   }
  };

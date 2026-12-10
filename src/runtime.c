@@ -163,11 +163,19 @@ static int json_result(Runtime *r,const char *name,int argc,JSValue *args,char *
 }
 int runtime_catalog(Runtime *r,const char *mode,unsigned page,const char *query,char **out,char err[256]){JSContext *c=r->ctx;JSValue args[]={JS_NewString(c,mode),JS_NewUint32(c,page),JS_NewString(c,query?query:"")};return json_result(r,"__catalog",3,args,out,err);}
 int runtime_list(Runtime *r,bool pages,unsigned index,char **out,char err[256]){JSValue v=JS_NewUint32(r->ctx,index);return json_result(r,pages?"__pages":"__chapters",1,&v,out,err);}
-int runtime_image(Runtime *r,unsigned index,unsigned char **bytes,size_t *len,char err[256]){
- *bytes=NULL;*len=0;begin(r);r->deadline=net_now()+75000;r->net.deadline=r->deadline;JSContext *c=r->ctx;JSValue arg=JS_NewUint32(c,index),v=call(r,"__image",1,&arg,err);if(JS_IsException(v))return -1;
+static int runtime_image_variant(Runtime *r,const char *function,unsigned index,unsigned char **bytes,size_t *len,char err[256]){
+ *bytes=NULL;*len=0;begin(r);r->deadline=net_now()+75000;r->net.deadline=r->deadline;JSContext *c=r->ctx;JSValue arg=JS_NewUint32(c,index),v=call(r,function,1,&arg,err);if(JS_IsException(v))return -1;
+ if(JS_IsNull(v)){JS_FreeValue(c,v);return 1;}
  JSValue ab;uint8_t *p;size_t n;if(!byteview(c,v,&ab,&p,&n)&&n&&n<=4*1024*1024){*bytes=malloc(n);if(*bytes){memcpy(*bytes,p,n);*len=n;}}
  JS_FreeValue(c,ab);JS_FreeValue(c,v);if(!*bytes){snprintf(err,256,"invalid or oversized image");return -1;}return 0;
 }
+int runtime_image(Runtime *r,unsigned index,unsigned char **bytes,size_t *len,char err[256]){
+ return runtime_image_variant(r,"__image",index,bytes,len,err);
+}
+int runtime_image_fallback(Runtime *r,unsigned index,unsigned char **bytes,size_t *len,char err[256]){
+ return runtime_image_variant(r,"__imageFallback",index,bytes,len,err);
+}
+
 #ifndef MANGA_WEB_ONLY
 const char *runtime_fixture_bundle(size_t *len){*len=extension_len;return extension;}
 const char *runtime_fixture_meta(void){return rawmeta;}

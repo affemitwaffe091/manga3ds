@@ -8,6 +8,8 @@ void runtime_close(Runtime *r);
 int runtime_catalog(Runtime *r,const char *mode,unsigned page,const char *query,char **json,char err[256]);
 int runtime_list(Runtime *r,bool pages,unsigned index,char **json,char err[256]);
 int runtime_image(Runtime *r,unsigned index,unsigned char **bytes,size_t *len,char err[256]);
+/* 1: no alternate image, 0: downloaded, -1: failed. */
+int runtime_image_fallback(Runtime *r,unsigned index,unsigned char **bytes,size_t *len,char err[256]);
 void runtime_cancel(Runtime *r);
 void runtime_set_cancel_flag(Runtime *r,atomic_bool *flag);
 #ifndef MANGA_WEB_ONLY

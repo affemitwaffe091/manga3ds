@@ -99,6 +99,10 @@ function mangaDexFixture(request) {
     if(path==="/reader-session/data-saver/"+hash+"/small.png"&&++alternates===1){
       return {status:200,url,headers:{"content-type":"image/png"},body:fixtureImage};
     }
+    if(path==="/reader-session/data/"+hash+"/normal.png"||
+       path==="/reader-session/data-saver/"+hash+"/normal-small.png"){
+      return {status:200,url,headers:{"content-type":"image/png"},body:fixtureImage};
+    }
     throw Error("Unexpected MangaDex fixture image");
   }
   let json;
@@ -106,7 +110,7 @@ function mangaDexFixture(request) {
   else if(path==="/manga/"+title+"/feed"){
     json={data:[{id:chapter,attributes:{chapter:"1",pages:1},relationships:[]}],total:1};
   }else if(path==="/at-home/server/"+chapter){
-    json={baseUrl:"https://cdn.example.com/reader-session/",chapter:{hash,data:["large.png"],dataSaver:["small.png"]}};
+    json={baseUrl:"https://cdn.example.com/reader-session/",chapter:{hash,data:["large.png","normal.png"],dataSaver:["small.png","normal-small.png"]}};
   }else throw Error("Unexpected MangaDex fixture path");
   return {status:200,url,headers:{"content-type":"application/json"},
           body:new TextEncoder().encode(JSON.stringify({result:"ok",...json}))};

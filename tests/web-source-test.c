@@ -31,7 +31,14 @@ int main(int argc,char **argv){
  printf("Decoded %ux%u (%zu bytes)\n",decoded.w,decoded.h,len);
  if(fixture){
   free(image);image=NULL;
+  if(runtime_image_fallback(r,0,&image,&len,err)!=1||image)goto done;
   if(!runtime_image(r,0,&image,&len,err)||!strstr(err,"image HTTP 403"))goto done;
+  if(runtime_image(r,1,&image,&len,err))goto done;
+  free(image);image=NULL;
+  if(runtime_image_fallback(r,1,&image,&len,err)||!len)goto done;
+  free(image);image=NULL;
+  if(runtime_image_fallback(r,1,&image,&len,err)!=1||image)goto done;
+  puts("Explicit data-saver retry and duplicate prevention PASS");
   puts("MangaDex server path, size fallback and HTTP 403 handling PASS");
  }
  rc=0;

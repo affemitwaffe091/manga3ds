@@ -41,6 +41,17 @@ int main(void){
  assert(ia.rgb[3*(18*32+8)+2]>170);
  manga_image_free(&ia);free(a);
 #endif
+ /* Progressive coefficient working set: strict old budget, larger New
+  * 3DS budget. libjpeg's no-backing-store implementation must reject
+  * the former and decode successfully under the latter. */
+ a=readall("fixtures/progressive.jpg",&na);
+ assert(manga_image_decode(a,na,manga_image_limit(0),&ia,ea));
+ assert(strstr(ea,"Memory limit exceeded")||strstr(ea,"Backing store not supported")||strstr(ea,"backing store"));
+ assert(!ia.rgb);
+ assert(!manga_image_decode(a,na,manga_image_limit(1),&ia,ea));
+ assert(ia.w&&ia.h&&(size_t)ia.w*ia.h<=3000000);
+ manga_image_free(&ia);free(a);
+ puts("PASS progressive JPEG memory profiles");
  uint8_t pixels[]={255,0,0,0,255,0,0,0,255,255,255,255};MangaImage im={pixels,2,2};uint8_t out[12];MangaView v={100,0,0,0};assert(!manga_view_render(&im,&v,out,2,2,0));assert(!memcmp(pixels,out,12));
  v.rotate=1;uint8_t rotated[]={0,0,255,255,0,0,255,255,255,0,255,0};assert(!manga_view_render(&im,&v,out,2,2,0));assert(!memcmp(rotated,out,12));
  v.rotate=0;uint8_t ctr[]={255,0,0,0,0,255,255,255,255,0,255,0};assert(!manga_view_render(&im,&v,out,2,2,1));assert(!memcmp(ctr,out,12));

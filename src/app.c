@@ -146,8 +146,25 @@ static void worker_main(void *arg){
   else if(job->action==LOAD_IMAGE){
    unsigned char *bytes=NULL;size_t len=0;char err[128];
    if(!runtime_image(r,job->index,&bytes,&len,job->error)){
-    job->rc=manga_image_decode(bytes,len,manga_image_limit(job->newer),&job->image,err);
-    if(job->rc)snprintf(job->error,sizeof job->error,"%s",err);
+    MangaImageLimit limit=manga_image_limit(job->newer);
+    job->rc=manga_image_decode(bytes,len,limit,&job->image,err);
+    free(bytes);bytes=NULL;
+    if(job->rc){
+     snprintf(job->error,sizeof job->error,"%s",err);
+     logline(job->error);
+     if(!atomic_load(&job->cancel)&&
+        (strstr(err,"Memory limit exceeded")||strstr(err,"large progressive JPEG")||
+         strstr(err,"JPEG output allocation")||strstr(err,"JPEG row allocation")||
+         strstr(err,"JPEG Insufficient memory")||strstr(err,"JPEG Out of memory"))){
+      char alternateError[256]={0};
+      if(!runtime_image_fallback(r,job->index,&bytes,&len,alternateError)&&!atomic_load(&job->cancel)){
+       logline("Retrying image with source data saver");
+       job->rc=manga_image_decode(bytes,len,limit,&job->image,err);
+       if(job->rc)snprintf(job->error,sizeof job->error,"Data saver: %.120s",err);
+       else{job->error[0]=0;logline("Data saver decode succeeded");}
+      }else if(alternateError[0])logline(alternateError);
+     }
+    }
    }free(bytes);
   }
   if(json){

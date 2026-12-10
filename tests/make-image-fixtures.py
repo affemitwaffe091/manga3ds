@@ -20,3 +20,10 @@ for x0,y0,dx,dy in passes:
         for x in range(x0,im.width,dx):
             raw.extend(im.getpixel((x,y)))
 (p/'small.adam7.png').write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',im.width,im.height,8,2,0,0,1))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b''))
+
+# A progressive 4:4:4 JPEG needs substantially more coefficient memory
+# than its compressed file or final scaled RGB output.
+progressive=Image.new('RGB',(1800,2000),'white')
+d=ImageDraw.Draw(progressive)
+for y in range(0,2000,50): d.rectangle((0,y,1799,y+24),fill=(y%256,80,150))
+progressive.save(p/'progressive.jpg',progressive=True,subsampling=0)
