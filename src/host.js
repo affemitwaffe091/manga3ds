@@ -14,7 +14,7 @@
  mangas=result.mangas.slice(0,200);chapters=[];pages=[];
  return JSON.stringify({items:mangas.map(x=>({name:String(x.title||"Untitled"),url:String(x.url||"")})),more:!!result.hasNextPage});
  };
- globalThis.__chapters=async i=>{const result=await source.fetchMangaUpdate(at(mangas,i),[],true,true);chapters=result.chapters.slice(0,10000);pages=[];return JSON.stringify({items:chapters.map(x=>({name:String(x.name||"Chapter"),url:String(x.url||"")}))});};
+ globalThis.__chapters=async i=>{const result=await source.fetchMangaUpdate(at(mangas,i),[],true,true);chapters=result.chapters.slice(0,10000);pages=[];return JSON.stringify({items:chapters.map(x=>({name:String(x.name||"Chapter"),url:String(x.url||""),credit:String(x.credit||"").slice(0,512)}))});};
  globalThis.__pages=async i=>{pages=(await source.getPageList(at(chapters,i))).slice(0,1000);return JSON.stringify({items:pages.map((x,i)=>({name:"Page "+(i+1),url:String(x.imageUrl||x.url||"")}))});};
  globalThis.__image=async i=>{let p=at(pages,i);if(!p.imageUrl&&p.url)p={...p,imageUrl:await source.getImageUrl(p)};const r=await source.getImage(p);if(!r.isSuccessful)throw Error("image HTTP "+r.code);return r.bytes();};
 })();

@@ -1,0 +1,61 @@
+/* Native web adapter ABI 1. Uses the documented MangaDex API, not APK code. */
+globalThis.__tsuyoushi={create(host,meta){
+ const base=new URL(meta.baseUrl).origin,lang=meta.lang||"en";
+ if(base!=="https://api.mangadex.org")throw Error("MangaDex API origin mismatch");
+ const uuid=x=>{if(typeof x!=="string"||!/^[a-f0-9-]{36}$/i.test(x))throw Error("Invalid MangaDex ID");return x;};
+ let last=0,blockedUntil=0;
+ async function get(path,params){
+  if(Date.now()<blockedUntil)throw Error("MangaDex rate limited; try later");
+  const wait=300-(Date.now()-last);if(wait>0)await new Promise(r=>setTimeout(r,wait));
+  const u=new URL(path,base);
+  for(const [k,v] of params||[])u.searchParams.append(k,String(v));
+  last=Date.now();
+  const r=await host.fetch(u.href,{method:"GET",headers:{Accept:"application/json"}});
+  if(r.status===429){blockedUntil=Date.now()+60000;throw Error("MangaDex HTTP 429; wait a minute");}
+  if(r.status!==200)throw Error("MangaDex HTTP "+r.status);
+  const j=JSON.parse(new TextDecoder().decode(r.body));
+  if(j.result!=="ok")throw Error("MangaDex API error");return j;
+ }
+ const safe=[["contentRating[]","safe"],["availableTranslatedLanguage[]",lang],["hasAvailableChapters","true"]];
+ async function list(page,mode,q){
+  const limit=30,offset=(page-1)*limit;
+  if(offset<0||offset>=10000)return {mangas:[],hasNextPage:false};
+  const params=[...safe,["limit",limit],["offset",offset]];
+  if(mode==="search")params.push(["title",q]);
+  else params.push([mode==="latest"?"order[latestUploadedChapter]":"order[followedCount]","desc"]);
+  const j=await get("/manga",params);
+  return {mangas:j.data.map(x=>({title:x.attributes.title[lang]||x.attributes.title.en||Object.values(x.attributes.title)[0]||"Untitled",url:uuid(x.id)})),hasNextPage:offset+limit<Math.min(j.total,10000)};
+ }
+ async function chapters(manga){
+  let all=[],offset=0;
+  do{
+   const j=await get("/manga/"+uuid(manga.url)+"/feed",[["translatedLanguage[]",lang],["limit",100],["offset",offset],["order[chapter]","desc"],["includes[]","scanlation_group"]]);
+   for(const x of j.data){
+    const a=x.attributes;if(a.externalUrl||!a.pages)continue;
+    const groups=x.relationships.filter(y=>y.type==="scanlation_group").map(y=>y.attributes?.name||"Unknown group");
+    const credit=groups.join(", ")||"Uploader (no group)";
+    all.push({url:uuid(x.id),name:"Ch. "+(a.chapter??"?")+" "+(a.title||""),credit});
+   }
+   offset+=j.data.length;if(!j.data.length||offset>=j.total)break;
+  }while(offset<1000);
+  return {chapters:all};
+ }
+ return {
+  getPopularManga:p=>list(p,"popular",""),getLatestUpdates:p=>list(p,"latest",""),getFilterList:()=>[],
+  getSearchManga:(p,q)=>list(p,"search",q),fetchMangaUpdate:chapters,
+  async getPageList(ch){
+   const j=await get("/at-home/server/"+uuid(ch.url),[["forcePort443","true"]]);
+   const origin=new URL(j.baseUrl);
+   if(origin.protocol!=="https:"||!j.chapter||!/^[0-9a-f]{32}$/i.test(j.chapter.hash))throw Error("Invalid chapter server");
+   return j.chapter.data.map(file=>{
+    if(typeof file!=="string"||!file||file.includes("/")||file.includes("\\")||file===".."||file===".")throw Error("Invalid page filename");
+    return {imageUrl:origin.origin+"/data/"+j.chapter.hash+"/"+encodeURIComponent(file)};
+   });
+  },
+  async getImage(p){
+   // Standard single HTTPS GET, do not split requests against the volunteer CDN.
+   const r=await host.fetch(p.imageUrl,{method:"GET",headers:{}});
+   return {isSuccessful:r.status===200,code:r.status,bytes:()=>r.body};
+  }
+ };
+}};

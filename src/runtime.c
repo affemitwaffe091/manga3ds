@@ -11,7 +11,7 @@
 #else
 #include <time.h>
 #endif
-struct Runtime{JSRuntime *rt;JSContext *ctx;atomic_bool cancel;atomic_bool *external_cancel;NetBudget net;uint64_t deadline;};
+struct Runtime{JSRuntime *rt;JSContext *ctx;atomic_bool cancel;atomic_bool *external_cancel;NetBudget net;uint64_t deadline;CURL *connection;};
 typedef union { size_t size; max_align_t align; } AllocHeader;
 static void *jm(void *o,size_t n){(void)o;if(n>SIZE_MAX-sizeof(AllocHeader))return NULL;AllocHeader *h=malloc(sizeof(*h)+n);if(!h)return NULL;h->size=n;return h+1;}
 static void *jc(void *o,size_t n,size_t s){if(s&&n>SIZE_MAX/s)return NULL;void *p=jm(o,n*s);if(p)memset(p,0,n*s);return p;}
@@ -91,7 +91,7 @@ done:
  for(unsigned i=0;i<32;i++){if(h[i].key)JS_FreeCString(c,h[i].key);if(h[i].value)JS_FreeCString(c,h[i].value);}
  if(url)JS_FreeCString(c,url);if(method)JS_FreeCString(c,method);JS_FreeValue(c,bodybuf);net_free(&response);return result;
 }
-static void begin(Runtime *r){JS_RunGC(r->rt);trace(r,"begin",0);atomic_store(&r->cancel,false);r->deadline=net_now()+45000;r->net=(NetBudget){r->external_cancel?r->external_cancel:&r->cancel,r->deadline,0,0};}
+static void begin(Runtime *r){JS_RunGC(r->rt);trace(r,"begin",0);atomic_store(&r->cancel,false);r->deadline=net_now()+45000;r->net=(NetBudget){r->external_cancel?r->external_cancel:&r->cancel,r->deadline,0,0,&r->connection};}
 static JSValue call(Runtime *r,const char *name,int argc,JSValue *args,char err[256]){
  JSContext *c=r->ctx;JSValue global=JS_GetGlobalObject(c),fn=JS_GetPropertyStr(c,global,name);JSValue p=JS_Call(c,fn,global,argc,args);JS_FreeValue(c,fn);JS_FreeValue(c,global);
  for(int i=0;i<argc;i++)JS_FreeValue(c,args[i]);
@@ -124,7 +124,7 @@ fail:runtime_close(r);return NULL;
 }
 void runtime_set_cancel_flag(Runtime *r,atomic_bool *flag){if(r)r->external_cancel=flag;}
 void runtime_cancel(Runtime *r){if(r)atomic_store(&r->cancel,true);}
-void runtime_close(Runtime *r){if(!r)return;if(r->ctx)JS_FreeContext(r->ctx);if(r->rt)JS_FreeRuntime(r->rt);free(r);}
+void runtime_close(Runtime *r){if(!r)return;if(r->ctx)JS_FreeContext(r->ctx);if(r->rt)JS_FreeRuntime(r->rt);if(r->connection)curl_easy_cleanup(r->connection);free(r);}
 static int json_result(Runtime *r,const char *name,int argc,JSValue *args,char **out,char err[256]){
  *out=NULL;begin(r);JSValue v=call(r,name,argc,args,err);trace(r,name,0);if(JS_IsException(v))return -1;
  const char *s=JS_ToCString(r->ctx,v);if(s){*out=strdup(s);JS_FreeCString(r->ctx,s);}JS_FreeValue(r->ctx,v);if(!*out){snprintf(err,256,"result allocation");return -1;}return 0;
