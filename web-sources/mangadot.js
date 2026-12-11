@@ -38,9 +38,9 @@ globalThis.__tsuyoushi={create(host,meta){
    }return o;}
    return v;
   }
-  function ref(i,key){const v=a[i];if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Loader shape");const k=Object.keys(v).find(k=>/^_[0-9]+$/.test(k)&&a[Number(k.slice(1))]===key);if(k===undefined)throw Error("Missing loader field "+key);return v[k];}
+  function ref(i,key,optional=false){const v=a[i];if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Loader shape");const k=Object.keys(v).find(k=>/^_[0-9]+$/.test(k)&&a[Number(k.slice(1))]===key);if(k===undefined){if(optional)return null;throw Error("Missing loader field "+key);}return v[k];}
   const i=ref(ref(0,"loaderData"),route);
-  return {field:k=>val(ref(i,k))};
+  return {field(k,optional=false){const n=ref(i,k,optional);return n===null?null:val(n);}};
  }
  let cursors=Object.create(null);
  async function catalogue(page,mode,q){
@@ -80,7 +80,7 @@ globalThis.__tsuyoushi={create(host,meta){
  function chapterRows(rows){
   const seen=new Set(), chapters=[];
   for(const row of rows){
-   if(row?.language!=="en"||row.source!=="user"||!(row.page_count>0)||
+   if(row?.language!=="en"||row.source!=="user"||!Number.isInteger(row.page_count)||row.page_count<1||row.page_count>1000||
       !validId(row.id)||seen.has(id(row.id)))continue;
    seen.add(id(row.id));
    const groups=Array.isArray(row.groups)?row.groups.map(g=>g?.name).filter(Boolean):[];
@@ -118,14 +118,27 @@ globalThis.__tsuyoushi={create(host,meta){
  async function pages(ch){
   const d=await data("/chapter/"+id(ch.url),{source:"user"},"pages/ChapterReaderPage");
   /* Do not bypass signed delivery or follow external publisher chapters. */
-  if(d.field("signing"))throw Error("Signed reader delivery unsupported");
+  if(d.field("signing",true))throw Error("Signed reader delivery unsupported");
   const a=d.field("chapter");
-  if(!a||!Array.isArray(a.images)||a.images.length!==a.chapter?.page_count)throw Error("Incomplete chapter data");
+  if(!a||a.source!=="user"||String(a.chapter?.id)!==id(ch.url)||
+     a.manga?.content_rating!=="safe"||a.manga?.is_adult||
+     !Array.isArray(a.images)||!a.images.length||a.images.length>1000||
+     a.images.length!==a.chapter?.page_count)throw Error("Incomplete or unsafe chapter data");
   return a.images.map(x=>{
-   if(typeof x.url!=="string"||!/^\/chapters\/[a-zA-Z0-9_/-]+\.(?:webp|jpe?g|png|avif)$/i.test(x.url))throw Error("Unsupported page URL");
+   if(typeof x?.url!=="string"||!/^\/chapters\/[a-zA-Z0-9_/-]+\.(?:webp|jpe?g|png|avif)$/i.test(x.url))throw Error("Unsupported page URL");
    return {imageUrl:base+x.url};
   });
  }
  return {getPopularManga:p=>catalogue(p,"popular",""),getLatestUpdates:p=>catalogue(p,"latest",""),getSearchManga:(p,q)=>catalogue(p,"search",q),getFilterList:()=>[],fetchMangaUpdate:chapters,getPageList:pages,
- async getImage(p){const r=await host.fetch(p.imageUrl,{method:"GET",headers:{}});return {isSuccessful:r.status===200,code:r.status,bytes:()=>r.body};}};
+ async getImage(p){
+  if(Date.now()<blockedUntil)throw Error("MangaDot rate limited; try later");
+  const u=new URL(p.imageUrl);
+  if(u.origin!==base||u.username||u.password||u.search||u.hash||
+     !/^\/chapters\/[a-zA-Z0-9_/-]+\.(?:webp|jpe?g|png|avif)$/i.test(u.pathname))throw Error("Invalid public MangaDot image");
+  const r=await host.fetch(u.href,{method:"GET",headers:{Accept:"image/*"}});
+  if(new URL(r.url).origin!==base)throw Error("Unexpected MangaDot image server");
+  if(r.headers["cf-mitigated"]==="challenge")throw Error("MangaDot browser challenge");
+  if(r.status===429){blockedUntil=Date.now()+60000;throw Error("MangaDot HTTP 429; wait a minute");}
+  return {isSuccessful:r.status===200,code:r.status,bytes:()=>r.body};
+ }};
 }};

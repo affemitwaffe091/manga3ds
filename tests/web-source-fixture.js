@@ -18,11 +18,11 @@ __nativeFetch = (url, method, headers) => {
   const path = request.pathname;
   let json;
   let status = 200;
-  if (request.origin === "https://i1.nhentai.net" && path === "/galleries/31/1.png") {
+  if (request.origin === "https://i1.nhentai.net" && (path === "/galleries/31/1.png" || path === "/galleries/31/2.png")) {
     return { status, url, headers: {}, body: fixtureImage };
   }
   if (request.origin !== "https://nhentai.net") throw Error("Unexpected origin");
-  if (path === "/api/v2/galleries/popular") json = [gallery];
+  if (path === "/api/v2/galleries/popular") json = [gallery, gallery, null];
   else if (path === "/api/v2/galleries" || path === "/api/v2/search") {
     json = { result: [gallery], num_pages: 2 };
     if (request.searchParams.get("query") === "rate-limit") {
@@ -68,13 +68,17 @@ function toonilyFixture(request, headers) {
   if (request.pathname === "/" || request.pathname === "/webtoons/") {
     body = '<div class="page-item-detail"><div class="post-title">' +
            '<a href="' + title + '">A Dream Escape (synthetic title)</a></div></div>';
+    if(request.pathname==="/")body+='<div class="wp-pagenavi"><a rel="next" href="/page/2/">Next</a></div>';
+  } else if(request.pathname==="/page/2/"){
+    body='<div class="page-item-detail"><div class="post-title"><a href="'+title+'">A Dream Escape (synthetic title)</a></div></div>'+
+         '<div class="page-item-detail"><div class="post-title"><a href="/serie/example-second/">Archive-only fixture</a></div></div>';
   } else if (request.pathname === title) {
     body = '<div class="listing-chapters_wrap"><ul><li class="wp-manga-chapter">' +
            '<a href="' + chapter + '">Chapter 1</a></li></ul></div>';
   } else if (request.pathname === chapter) {
     body = '<div class="reading-content">' +
            '<div class="page-break"><img class="wp-manga-chapter-img" src="https://data.tnlycdn.com/fixture/1.png"></div>' +
-           '<div class="page-break"><img class="wp-manga-chapter-img" src="https://data.tnlycdn.com/fixture/2.png" referrerpolicy="no-referrer"></div></div>';
+           '<div class="page-break"><img class="wp-manga-chapter-img" data-lazy-src="https://data.tnlycdn.com/fixture/2.png" src="/placeholder.svg" referrerpolicy="no-referrer"></div></div>';
   } else throw Error("Unexpected Toonily fixture request");
   return { status: 200, url: request.href, headers: { "content-type": "text/html", "referrer-policy": "strict-origin-when-cross-origin" },
            body: new TextEncoder().encode(body) };

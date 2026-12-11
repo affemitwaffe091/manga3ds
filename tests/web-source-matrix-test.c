@@ -164,6 +164,14 @@ int main(int argc, char **argv) {
         rc = 0;
         goto done;
     }
+    if(toonily&&fixture){
+        json_t *archive=catalog(r,"search",1,"Archive-only",err);
+        if(!archive||count(archive)!=1||find(archive,"/serie/example-second/")<0){json_decref(archive);goto done;}
+        json_decref(archive);
+        json_decref(j);j=catalog(r,"search",1,query,err);
+        if(!j)goto done;
+        puts("Toonily bounded archive search and duplicate removal PASS");
+    }
     int ix = find(j, toonily ? "/serie/a-dream-escape-82a3f797/" :
                       atsu ? "myvaR" : fixture ? "21" : "27091");
     json_decref(j);
@@ -193,6 +201,7 @@ int main(int argc, char **argv) {
     printf("%s %s: %zu page URLs (%llums)\n", id, fixture ? "synthetic" : "public metadata",
            count(j), (unsigned long long)(net_now() - start));
     if (fixture && image(r, id, 0, err)) goto done;
+    if(fixture&&!strcmp(id,"nhentai")&&image(r,id,1,err))goto done;
     if (toonily || atsu) {
         if (fixture) {
             if (image(r, id, 1, err)) goto done;

@@ -45,5 +45,32 @@ const source=globalThis.__tsuyoushi.create({async fetch(url,init){
  assert.equal(count,n);
  clock+=60001;
  assert.equal((await cycle.getPopularManga(1)).hasNextPage,true);
- console.log("MangaDot malformed rows, failed search, cursor cycles and cooldown PASS");
+ // Build a synthetic loader table using the same reference grammar.
+ function loader(value){
+  const table=[];
+  function add(v){
+   if(v===null)return -5;
+   const i=table.length;table.push(null);
+   if(Array.isArray(v))table[i]=v.map(add);
+   else if(v&&typeof v==="object"){const obj={};for(const [k,x] of Object.entries(v))obj["_"+add(k)]=add(x);table[i]=obj;}
+   else table[i]=v;
+   return i;
+  }
+  add({loaderData:{"pages/ChapterReaderPage":value}});
+  return new TextEncoder().encode("streamController.enqueue("+JSON.stringify(JSON.stringify(table))+")");
+ }
+ let protectedReader=false, imageRequests=0;
+ const reader=globalThis.__tsuyoushi.create({async fetch(url){
+  if(url.includes("/chapters/")){imageRequests++;return {status:200,url,headers:{"content-type":"image/png"},body:new Uint8Array([1,2,3])};}
+  const chapter={source:"user",chapter:{id:42,page_count:1},manga:{content_rating:"safe",is_adult:false},images:[{url:"/chapters/fixture/1.png"}]};
+  return {status:200,url,headers:{"content-type":"text/html"},body:loader(protectedReader?{chapter,signing:"synthetic-required"}:{chapter})};
+ }},{baseUrl:base});
+ const pages=await reader.getPageList({url:"42"});
+ assert.equal(pages.length,1);
+ assert.equal((await reader.getImage(pages[0])).isSuccessful,true);
+ await assert.rejects(reader.getImage({imageUrl:"https://other.invalid/chapters/1.png"}),/Invalid public/);
+ protectedReader=true;
+ await assert.rejects(reader.getPageList({url:"42"}),/Signed reader delivery unsupported/);
+ assert.equal(imageRequests,1);
+ console.log("MangaDot malformed rows, cursor cycles, cooldown and public reader fixtures PASS");
 })().catch(e=>{console.error(e);process.exitCode=1;});

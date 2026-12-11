@@ -1,4 +1,4 @@
-/* Toonily's public HTML routes. Search is local to the latest catalogue page. */
+/* Toonily public HTML routes. Search filters a bounded public catalogue index. */
 globalThis.__tsuyoushi = { create(host, meta) {
   const base = new URL(meta.baseUrl).origin;
   if (base !== "https://toonily.com") throw Error("Invalid Toonily origin");
@@ -13,7 +13,8 @@ globalThis.__tsuyoushi = { create(host, meta) {
   const decoder = new TextDecoder();
   const showMature = meta.showMature === true;
   let nextRequest = 0;
-  let latest;
+  const archive = new Map(), archiveTtl=60000, searchDepth=3;
+  const imagePath=/\.(?:png|jpe?g|webp|avif)$/i;
 
   async function fetch(url, accept, referer) {
     const wait = nextRequest - Date.now();
@@ -55,7 +56,7 @@ globalThis.__tsuyoushi = { create(host, meta) {
 
   function link(value, pattern) {
     if (!value) return null;
-    const url = new URL(value, base);
+    let url;try{url=new URL(value,base);}catch{return null;}
     if (url.origin !== base || url.username || url.password || !pattern.test(url.pathname)) {
       return null;
     }
@@ -63,6 +64,10 @@ globalThis.__tsuyoushi = { create(host, meta) {
   }
 
   async function catalogue(page, popular) {
+    if(!Number.isSafeInteger(page)||page<1||page>1000)return {mangas:[],hasNextPage:false};
+    const key=(popular?"popular:":"latest:")+page;
+    const cached=archive.get(key);
+    if(cached&&Date.now()-cached.time<archiveTtl)return cached.result;
     const path = (popular ? "/webtoons" : "") +
       (page === 1 ? "/" : "/page/" + page + "/") + (popular ? "?m_orderby=views" : "");
     const { $ } = await html(path);
@@ -78,18 +83,26 @@ globalThis.__tsuyoushi = { create(host, meta) {
       }
     });
     if (!mangas.length && !$(".page-item-detail, .wp-pagenavi, .no-results").length) throw Error("Public Toonily catalogue unavailable");
-    if (!popular && page === 1) latest = mangas;
-    return { mangas, hasNextPage: !!$(".wp-pagenavi a[rel=next], .wp-pagenavi a.nextpostslink").length };
+    const result={mangas,hasNextPage:!!$(".wp-pagenavi a[rel=next], .wp-pagenavi a.nextpostslink").length};
+    if(archive.size>=8)archive.delete(archive.keys().next().value);
+    archive.set(key,{time:Date.now(),result});return result;
   }
 
   async function search(page, query) {
     const text = query.trim().toLowerCase();
-    if (page > 1 || !text) return { mangas: [], hasNextPage: false };
-    if (!latest) await catalogue(1, false);
-    return {
-      mangas: latest.filter(m => m.title.toLowerCase().includes(text)),
-      hasNextPage: false,
-    };
+    if(page!==1||!text)return {mangas:[],hasNextPage:false};
+    // Search only a bounded ordinary public archive; no disallowed search route.
+    const mangas=[],seen=new Set();
+    for(let i=1;i<=searchDepth;i++){
+      const result=await catalogue(i,false);
+      for(const row of result.mangas){
+        if(!seen.has(row.url)&&row.title.toLowerCase().includes(text)){
+          seen.add(row.url);mangas.push(row);
+        }
+      }
+      if(!result.hasNextPage)break;
+    }
+    return {mangas,hasNextPage:false};
   }
 
   async function chapters(manga) {
@@ -115,11 +128,11 @@ globalThis.__tsuyoushi = { create(host, meta) {
     const pages = [];
     $(".reading-content .page-break img.wp-manga-chapter-img").each((_, node) => {
       const img = $(node);
-      const source = img.attr("data-src") || img.attr("src");
+      const source = img.attr("data-src") || img.attr("data-lazy-src") || img.attr("data-original") || img.attr("src");
       if (!source) throw Error("Incomplete Toonily page data");
       const url = new URL(source.trim(), documentURL);
       if (!imageOrigins.has(url.origin) || url.username || url.password ||
-          !/\.(?:png|jpe?g|webp)$/i.test(url.pathname)) {
+          !imagePath.test(url.pathname)||url.hash) {
         throw Error("Unsupported Toonily image URL");
       }
       // Carry the actual chapter's origin when its referrer policy allows it.
@@ -142,8 +155,12 @@ globalThis.__tsuyoushi = { create(host, meta) {
     fetchMangaUpdate: chapters,
     getPageList: pages,
     async getImage(page) {
-      const r = await fetch(page.imageUrl, "image/*", page.referer);
+      const u=new URL(page.imageUrl);
+      if(!imageOrigins.has(u.origin)||u.username||u.password||u.hash||!imagePath.test(u.pathname))throw Error("Invalid Toonily image path");
+      const r = await fetch(u.href, "image/*", page.referer);
       if (!imageOrigins.has(new URL(r.url).origin)) throw Error("Unexpected Toonily image server");
+      const contentType=r.headers["content-type"]||"";
+      if(contentType&&!/^(?:image\/|application\/octet-stream)/i.test(contentType))throw Error("Toonily image server returned non-image content");
       return { isSuccessful: true, code: r.status, bytes: () => r.body };
     },
   };

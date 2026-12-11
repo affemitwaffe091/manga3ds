@@ -61,7 +61,7 @@ native JPEG, PNG, WebP and AVIF decoder handles pages on the console.
 - **Toonily.** One probe got the same challenge header. Later requests from
   the production client received normal HTML for the catalogue and reader
   routes. The adapter parses those public pages, paces requests, and stops
-  on a challenge or access error. Search filters the latest catalogue
+  on a challenge or access error. Search filters the first three public latest catalogue pages
   locally. The deployed robots policy excludes automated use of the search
   and WordPress REST routes. The REST index showed standard WordPress
   namespaces and no manga-specific routes. Requests for public page images
@@ -426,3 +426,30 @@ unsupported. Automated fixture and UI tests passed.
 References:
 - https://github.com/keiyoushi/extensions-source/tree/main/src/en/comix
 - https://github.com/Smexhy/yomu-aidoku-sources
+
+## Three-source reliability follow-up (2026-12-12)
+
+- MangaDot: validate public unsigned chapter metadata and image origins;
+  accept an absent optional signing field, reject protected chapters,
+  malformed chapter counts and cross-origin image URLs. Live catalogue
+  and metadata tests returned 28 popular, 28 latest, 24 search entries
+  and 275 English chapter entries. The current reader bootstrap requires
+  signing and was correctly rejected. The site's public changelog
+  explicitly documents anti-scraping image protection, so the protected
+  delivery path remains unsupported.
+- Toonily: bounded public archive search over up to three pages, deduplicate
+  matches, cache up to eight catalogue pages for one minute, tolerate
+  malformed links and common lazy-image attributes, recognize AVIF
+  references and reject non-image responses. Its ordinary popular and
+  first two latest archive routes returned HTTP 200 on HEAD checks.
+  The tests use synthetic non-adult pages and do not establish live image
+  delivery.
+- NHentai: deduplicate list entries, retain valid gallery metadata after
+  a failed request, validate page numbers before committing a gallery,
+  refresh CDN metadata after five minutes and validate image responses.
+  The official API returned an empty result for a synthetic query.
+  Gallery and image handling was verified only with synthetic non-adult
+  fixtures, not a live gallery.
+- All existing source regression tests passed, including two-page
+  download/decode fixtures and MangaDex data-saver fallback. The three
+  adapters remain marked partial; full live reading is not established.

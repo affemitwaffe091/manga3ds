@@ -7,7 +7,8 @@ globalThis.__tsuyoushi = { create(host, meta) {
   const decoder = new TextDecoder();
   let retryAt = 0;
   let gallery;
-  let cdn;
+  let cdn,cdnTime=0;
+  const imagePath=/^[1-9][0-9]*\.(?:jpe?g|png|webp|avif)$/i;
   const validId = id => /^[1-9][0-9]{0,15}$/.test(String(id));
   const imageOrigin = /^https:\/\/i[1-9][0-9]*\.nhentai\.net$/;
 
@@ -49,8 +50,12 @@ globalThis.__tsuyoushi = { create(host, meta) {
     const rows = path === "galleries/popular" ? result : result.result;
     if (path !== "galleries/popular" && (!Number.isInteger(result.num_pages) || result.num_pages < 0)) throw Error("Invalid NHentai pagination");
     if (!Array.isArray(rows) || rows.length > 200) throw Error("Invalid NHentai catalogue");
+    const seen=new Set();
     return {
-      mangas: rows.filter(x => x && !x.blacklisted && validId(x.id)).map(x => ({
+      mangas: rows.filter(x => {
+        if(!x||x.blacklisted||!validId(x.id)||seen.has(String(x.id)))return false;
+        seen.add(String(x.id));return true;
+      }).map(x => ({
         title: [x.english_title,x.japanese_title].find(t=>typeof t==="string"&&t.trim())?.slice(0,512) || String(x.id), url: String(x.id),
       })),
       hasNextPage: path !== "galleries/popular" && params.page < result.num_pages,
@@ -59,7 +64,6 @@ globalThis.__tsuyoushi = { create(host, meta) {
 
   async function chapter(manga) {
     if (!validId(manga.url)) throw Error("Invalid NHentai gallery ID");
-    gallery = undefined;
     const data = await api("galleries/" + manga.url);
     if (String(data.id) !== manga.url || !validId(data.media_id) ||
         !Number.isInteger(data.num_pages) || data.num_pages < 1 || data.num_pages > 1000 ||
@@ -67,6 +71,12 @@ globalThis.__tsuyoushi = { create(host, meta) {
       throw Error("Invalid or incomplete NHentai gallery");
     }
     if (data.blacklisted) throw Error("Gallery unavailable");
+    const numbers=new Set();
+    for(const p of data.pages){
+      if(!p||!Number.isInteger(p.number)||p.number<1||p.number>data.num_pages||
+         numbers.has(p.number)||typeof p.path!=="string")throw Error("Invalid gallery page metadata");
+      numbers.add(p.number);
+    }
     gallery = data;
     return { chapters: [{ name: "Gallery (" + data.num_pages + " pages)",
                           url: manga.url, credit: data.scanlator || "" }] };
@@ -74,11 +84,12 @@ globalThis.__tsuyoushi = { create(host, meta) {
 
   async function pages(chapter) {
     if (!gallery || String(gallery.id) !== chapter.url) throw Error("Open an NHentai gallery first");
-    if (!cdn) {
+    if (!cdn||Date.now()-cdnTime>=300000) {
       const config = await api("cdn");
       if (!Array.isArray(config.image_servers)) throw Error("Invalid NHentai CDN configuration");
-      cdn = config.image_servers.find(x => typeof x === "string" && imageOrigin.test(x));
-      if (!cdn) throw Error("No recognized NHentai image server");
+      const server=config.image_servers.find(x => typeof x === "string" && imageOrigin.test(x));
+      if (!server) throw Error("No recognized NHentai image server");
+      cdn=server;cdnTime=Date.now();
     }
     const ordered = [...gallery.pages].sort((a, b) => a.number - b.number);
     return ordered.map((page, i) => {
@@ -89,7 +100,7 @@ globalThis.__tsuyoushi = { create(host, meta) {
       const dir = "/galleries/" + gallery.media_id + "/";
       if (!imageOrigin.test(url.origin) || url.username || url.password ||
           !url.pathname.startsWith(dir) || url.search || url.hash ||
-          !/^[1-9][0-9]*\.(?:jpe?g|png|webp)$/i.test(url.pathname.slice(dir.length))) {
+          !imagePath.test(url.pathname.slice(dir.length))) {
         throw Error("Unsupported NHentai image path");
       }
       return { imageUrl: url.href };
@@ -106,8 +117,14 @@ globalThis.__tsuyoushi = { create(host, meta) {
     fetchMangaUpdate: chapter,
     getPageList: pages,
     async getImage(page) {
-      const r = await fetch(page.imageUrl, "image/*");
+      const u=new URL(page.imageUrl);
+      if(!imageOrigin.test(u.origin)||u.username||u.password||u.search||u.hash||
+         !/^\/galleries\/[1-9][0-9]*\//.test(u.pathname)||
+         !imagePath.test(u.pathname.split("/").pop()))throw Error("Invalid NHentai image path");
+      const r = await fetch(u.href, "image/*");
       if (!imageOrigin.test(new URL(r.url).origin)) throw Error("Unexpected NHentai image server");
+      const type=r.headers["content-type"]||"";
+      if(r.status===200&&type&&!/^(?:image\/|application\/octet-stream)/i.test(type))throw Error("NHentai returned non-image content");
       return { isSuccessful: r.status === 200, code: r.status, bytes: () => r.body };
     },
   };
