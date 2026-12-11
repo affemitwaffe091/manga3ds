@@ -154,8 +154,13 @@ int main(int argc, char **argv) {
         json_decref(j);
         start = net_now();
         j = list(r, false, 0, err);
-        if (!j || count(j) || !*str(j, "summary") || !strstr(str(j, "notice"), "signed API")) goto done;
-        printf("comix public title details loaded (%llums)\n", (unsigned long long)(net_now() - start));
+        if (!j || count(j)>2 || !*str(j, "summary") || !strstr(str(j, "notice"), "signed API")) goto done;
+        printf("comix public title details loaded; %zu preview chapters (%llums)\n", count(j), (unsigned long long)(net_now() - start));
+        if(count(j)){
+            json_decref(j);j=list(r,true,0,err);
+            if(j||!strstr(err,"requires signed API"))goto done;
+            puts("comix public reader identity verified; signed image delivery remains unavailable");
+        }
         rc = 0;
         goto done;
     }

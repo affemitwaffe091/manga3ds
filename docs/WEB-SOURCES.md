@@ -10,7 +10,7 @@ converter remain in the development repository and its history.
 | MangaDex | Catalogue, search, chapters, and pages. Reading verified on New Nintendo 3DS | Safe English chapters hosted by MangaDex |
 | Atsumaru | Catalogue, search, chapters, and pages, including AVIF; reading verified on New Nintendo 3DS | Safe comics and public image URLs |
 | MangaDot | Catalogue, search, and complete English user-upload lists | Signed reader delivery |
-| Comix | Homepage catalogue, local search, and title details | Site-wide search, chapter lists, and images use signed interfaces |
+| Comix | Homepage catalogue, local search, title details, and first/latest chapter metadata preview | Site-wide search, full chapter lists, and images use signed interfaces; reading unavailable |
 | Mgeko | Diagnostic entry | Cloudflare challenge blocks ordinary requests from DroidDeck |
 | Toonily | Popular and latest catalogues, local search, and public chapter and page metadata. CDN requests carry the chapter origin where its referrer policy permits it | Intermittent Cloudflare challenges. Live artwork decoding remains unverified |
 | MangaFire | Diagnostic entry | Client-rendered site and token-protected data API |
@@ -400,3 +400,29 @@ test of all AVIF variants or Old 3DS.
   A 41-frame scroll sample reported 59.7 FPS, with eight intervals above
   20 ms. Returning to the source picker and closing via START worked.
   Interlaced PNG was verified on the host, not separately on hardware.
+
+## Comix reference investigation (2026-12-11)
+
+The current Keiyoushi Comix extension separates catalogue, chapter selection,
+deduplication and page loading. Yomu's public release documentation likewise
+describes signed API requests and an interactive browser fallback. Its public
+repository does not expose a directly portable Comix implementation in the
+inspected source tree.
+
+Live ordinary HTTPS requests to the Comix homepage and title pages returned
+public bootstrap JSON. The title response includes firstChapterUrl and
+latestChapterUrl; the adapter now validates, deduplicates and labels these
+as metadata-only chapter previews. A reader bootstrap contains manga and
+chapter IDs but no page images. Unauthenticated catalogue, chapter list and
+chapter detail API probes each returned HTTP 403 with code missing_token.
+The adapter does not generate or circumvent the required access token.
+
+The public parser skips malformed query keys and enforces a 60-second
+cooldown after HTTP 429. Native QuickJS live regression: 45 popular titles,
+25 latest titles, 61 local search matches, two preview chapters and verified
+reader identity. Full chapter enumeration and image delivery remain
+unsupported. Automated fixture and UI tests passed.
+
+References:
+- https://github.com/keiyoushi/extensions-source/tree/main/src/en/comix
+- https://github.com/Smexhy/yomu-aidoku-sources

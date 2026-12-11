@@ -498,7 +498,7 @@ static void complete(void){
  case OPEN_WEB_SOURCE:covers_clear();replace(&catalog,w.result);w.result=NULL;screen=CATALOG;selected=0;note("");break;
  case LOAD_CHAPTERS:
   replace(&chapters,w.result);w.result=NULL;screen=CHAPTERS;selected=0;
-  note(json_is_true(json_object_get(chapters,"more"))?"Partial chapter list":str(chapters,"notice"));break;
+  note(*str(chapters,"notice")?str(chapters,"notice"):json_is_true(json_object_get(chapters,"more"))?"Partial chapter list":"");break;
  case LOAD_PAGES:{
   clear_reader();replace(&pages,w.result);w.result=NULL;
   unsigned start=0,n=json_array_size(items(pages));

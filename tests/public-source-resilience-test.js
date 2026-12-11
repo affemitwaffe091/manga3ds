@@ -46,17 +46,21 @@ async function atsu(){
 }
 async function comix(){
  const base="https://comix.li",path="/title/example";
- const row={title:"Example",url:path,contentRating:"safe",hasChapters:true};
+ const row={title:"Example",url:path,hid:"example",contentRating:"safe",hasChapters:true};
+ const latest=path+"/123-chapter-4",first=path+"/100-chapter-1";
  let homeCalls=0;
  const source=adapter("comix",base,async url=>{
   if(url===base+"/"){
    homeCalls++;
    return reply(url,{queries:{
     '["manga","top",{"type":"trending"}]':[row],
+    '["manga",broken':[row],
     '["manga","list",{"order":{"chapter_updated_at":"desc"}}]':[{...row,altTitles:["Alternative"],poster:{medium:"/images/covers/example.jpg"}}]
    }},200,true);
   }
-  return reply(url,{queries:{'["manga","detail","example"]':{...row,status:"ongoing",latestChapter:4,authors:[{name:"Example author"}],genres:[{name:"Fantasy"}],synopsis:"Synopsis"}}},200,true);
+  if(url===base+latest)return reply(url,{page:"read",read:{chapterId:123,mangaHid:"example"},queries:{'["manga","detail","example"]':row}},200,true);
+  if(url===base+first)return reply(url,{page:"read",read:{chapterId:999,mangaHid:"example"},queries:{'["manga","detail","example"]':row}},200,true);
+  return reply(url,{queries:{'["manga","detail","example"]':{...row,status:"ongoing",latestChapter:4,firstChapterUrl:first,latestChapterUrl:latest,authors:[{name:"Example author"}],genres:[{name:"Fantasy"}],synopsis:"Synopsis"}}},200,true);
  });
  const p=await source.getPopularManga(1);
  assert.equal(p.mangas[0].cover,base+"/images/covers/example.jpg");
@@ -66,7 +70,11 @@ async function comix(){
  now+=60001;await source.getPopularManga(1);assert.equal(homeCalls,2);
  const detail=await source.fetchMangaUpdate(p.mangas[0]);
  assert.match(detail.summary,/Example author/);assert.match(detail.summary,/Fantasy/);
- assert.equal(detail.chapters.length,0);
+ assert.equal(detail.more,true);
+ assert.deepEqual(detail.chapters.map(x=>x.url),[latest,first]);
+ await assert.rejects(source.getPageList(detail.chapters[0]),/requires signed API/);
+ await assert.rejects(source.getPageList(detail.chapters[1]),/Invalid public Comix reader metadata/);
+ await assert.rejects(source.getPageList({url:"https://other.example/title/example/123-chapter-4"}),/Invalid Comix chapter path/);
 }
 async function mangadex(){
  const base="https://api.mangadex.org";
